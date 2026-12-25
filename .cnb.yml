@@ -32,6 +32,7 @@ main:
             sh scripts/pack-release.sh
             python3 -m unittest discover -s tests -v
 
+$:
   api_trigger_publish:
     - name: publish-release-asset
       docker:
@@ -50,7 +51,6 @@ main:
             attachments:
               - "./dist/youtube-live-collector.tar.gz"
 
-$:
   tag_push:
     - name: release
       docker:
