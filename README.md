@@ -10,10 +10,12 @@ YouTube 直播采集器独立组件，组件 id 为 `youtube-live-collector`。
 
 ## 交付与接入
 
-从本仓 CI 产出下载可运行包 `youtube-live-collector.tar.gz`（已含 `pytchat` 及全部传递依赖，位于 `vendor/`），
+从本仓 [Release 附件](https://cnb.cool/asfun/youtube-live-collector/-/releases/download/v0.2.0/youtube-live-collector.tar.gz)
+下载可运行包 `youtube-live-collector.tar.gz`（已含 `pytchat` 及全部传递依赖，位于 `vendor/`），
 **解压到家仓 `backend/collectors/youtube-live-collector/`**：
 
 ```sh
+curl -fLO https://cnb.cool/asfun/youtube-live-collector/-/releases/download/v0.2.0/youtube-live-collector.tar.gz
 tar -xzf youtube-live-collector.tar.gz -C <dsh-fun-live>/backend/collectors/
 ```
 
@@ -61,5 +63,13 @@ sh scripts/pack-release.sh                 # 从 wheels/ 离线装生产依赖�
 构建期依赖 `wheels/` 内的 `pytchat` 及传递依赖 wheel（已随仓库提交，固定 `pytchat==0.5.5`）；
 更新依赖时用 `python3 -m pip download -r requirements.txt -d wheels` 同步 wheel，再跑打包脚本。
 运行期零联网、零 `pip install`。
+
+## 发布流程
+
+1. 按 Tag 发布：先在 CNB 页面创建 `<tag>` 的 Release，再推同名 `v*` Tag；
+   `tag_push` 流水线跑全量离线契约自测、打包，并由 `cnbcool/attachments` 把包上传到该 Tag 的 Release 附件。
+2. 若 Release 已存在而需重发附件，触发 `api_trigger_publish` 并传入 `RELEASE_TAG=<tag>` 覆盖上传。
+3. 下载链接固定为 `https://cnb.cool/asfun/youtube-live-collector/-/releases/download/<tag>/youtube-live-collector.tar.gz`。
+   注意 `git:release` 不上传附件，附件上传由 `cnbcool/attachments` 完成。
 
 真机回归（YouTube 登录态 / 4 类事件 / `source.offline` / 场次归属）由用户本机执行，CI 只守离线契约。
