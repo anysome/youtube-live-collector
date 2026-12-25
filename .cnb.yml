@@ -1,4 +1,6 @@
 # YouTube 采集器独立仓 CI：全离线契约自测 + 发布可运行包校验（不连 YouTube / 不装运行期依赖）。
+# 发布：推 v* Tag 自动跑全量自测、打包并把包上传到对应 Release 附件；
+#       也可手动触发 api_trigger_publish 发布到指定 TAG（需先建该 Tag 的 Release）。
 main:
   push:
     - name: offline-contract
@@ -29,3 +31,42 @@ main:
             set -e
             sh scripts/pack-release.sh
             python3 -m unittest discover -s tests -v
+
+$:
+  api_trigger_publish:
+    - name: publish-release-asset
+      docker:
+        image: python:3.12
+      stages:
+        - name: test
+          script: |
+            set -e
+            python3 -m unittest discover -s tests -v
+        - name: package
+          script: sh scripts/pack-release.sh
+        - name: upload
+          image: cnbcool/attachments:latest
+          settings:
+            tag: "${RELEASE_TAG}"
+            attachments:
+              - "./dist/youtube-live-collector.tar.gz"
+
+  tag_push:
+    - name: release
+      docker:
+        image: python:3.12
+      stages:
+        - name: test
+          script: |
+            set -e
+            python3 -m unittest discover -s tests -v
+        - name: package
+          script: |
+            set -e
+            sh scripts/pack-release.sh
+            python3 -m unittest discover -s tests -v
+        - name: upload
+          image: cnbcool/attachments:latest
+          settings:
+            attachments:
+              - "./dist/youtube-live-collector.tar.gz"
