@@ -1,1 +1,65 @@
-初始化
+# YouTube 采集器
+
+YouTube 直播采集器独立组件，组件 id 为 `youtube-live-collector`。
+从家仓 `asfun/dsh-fun-live` 的 `backend/collectors/youtube/` 拆出（Ref asfun/dsh-fun-live#119、asfun/youtube-live-collector#1）。
+
+- 只做三件事：用 `pytchat` 拉四类直播事件（普通弹幕 / Super Chat / Super Sticker / 新会员）、
+  把平台字段翻译成规范事件、批量 `POST /home/events` 到家。
+- 不聚合、不推理、不碰音频、不知道舞台存在；不 import 家或舞台的任何模块，不读 `cordis.patch.yml` / `portcfg`。
+- 唯一握手点 `--home=<homeUrl>`（默认 `http://127.0.0.1:7390`，运行时由家注入 `{homeUrl}`）。
+
+## 交付与接入
+
+从本仓 CI 产出下载可运行包 `youtube-live-collector.tar.gz`（已含 `pytchat` 及全部传递依赖，位于 `vendor/`），
+**解压到家仓 `backend/collectors/youtube-live-collector/`**：
+
+```sh
+tar -xzf youtube-live-collector.tar.gz -C <dsh-fun-live>/backend/collectors/
+```
+
+- 解压即用，不执行 `pip install`、不联网安装。
+- 家按 `manifest.id` 发现组件（与目录名无关），装载边界本期不改造，`components.scan()` 仍只扫仓内 `backend/collectors/*`。
+- 私有运行数据按新 id 落 `DATA_ROOT/youtube-live-collector/`，旧 `DATA_ROOT/youtube-collector/` 不自动迁移。
+- 解压目录需由家仓 `.gitignore` 排除；切换前先清空旧副本，避免同 id 被 `components.scan()` 静默去重跳过一个。
+
+包内根目录：`manifest.json`、`collector.py`、`requirements.txt`、`README.md`、
+`docs/COLLECTOR-YOUTUBE.md`、`tests/`、`vendor/`。
+
+## 手动启动
+
+```sh
+python3 collector.py --roomId dQw4w9WgXcQ --home http://127.0.0.1:7390 --session 20261216-001
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--roomId` | 视频 ID（11 位）或任意 YouTube 直播链接，链接会被解析成 ID |
+| `--home` | 家的地址（控制端口 7390 常开那个，默认字面量 `http://127.0.0.1:7390`） |
+| `--session` | 场次 id，由控制面从当前 live 场次显式注入；无 live 场次时该项被渲染器丢掉，落日期命名且无 `meta.json` 的采集分片目录 |
+| `--batch` / `--flush-ms` | 批量上报条数与间隔（默认 20 条 / 200ms） |
+| `--stale-after-ms` | 多久没事件判卡死并重连（默认 120s） |
+| `--max-restarts` | 连续重连上限（默认 20） |
+
+`pytchat` 随包分发；缺失时采集器不崩，打日志空跑，其它采集器链路照常跑。
+
+## 事件契约
+
+规范事件与场次归属以家仓 `docs/COMPONENT-INTEGRATION.md` / `docs/HOME-API.md` 为唯一事实源，
+完整映射、金额换算与稳定性说明见 [`docs/COLLECTOR-YOUTUBE.md`](docs/COLLECTOR-YOUTUBE.md)。
+
+- 只走 `POST /home/events` 一条写入路径，无 `/api/*` 依赖。
+- 稳定 `id`：平台 `msgId` 优先（`youtube:<msgId>`），否则按 `platform|kind|ts|uid|text` 的 sha1 前 24 位合成，重连补读值一致。
+- `system` 事件只写 `source.offline`（掉线 / 直播结束），**不写 `session.start` / `session.end`**（收场写权只归家）。
+
+## 开发与发包
+
+```sh
+python3 -m unittest discover -s tests -v   # 离线契约自测，不依赖 YouTube 真直播 / 网络 / Chrome
+sh scripts/pack-release.sh                 # 从 wheels/ 离线装生产依赖到 vendor/，产出 dist/youtube-live-collector.tar.gz
+```
+
+构建期依赖 `wheels/` 内的 `pytchat` 及传递依赖 wheel（已随仓库提交，固定 `pytchat==0.5.5`）；
+更新依赖时用 `python3 -m pip download -r requirements.txt -d wheels` 同步 wheel，再跑打包脚本。
+运行期零联网、零 `pip install`。
+
+真机回归（YouTube 登录态 / 4 类事件 / `source.offline` / 场次归属）由用户本机执行，CI 只守离线契约。

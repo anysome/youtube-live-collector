@@ -1,0 +1,13 @@
+# 生产依赖，随组件发布包离线分发（scripts/pack-release.sh），用户解压即用。
+# pytchat==0.5.5 的传递依赖一并锁定，避免构建期解析漂移。
+pytchat==0.5.5
+httpx==0.29.0
+httpcore==1.0.9
+anyio==4.16.0
+certifi==2026.11.20
+h11==0.16.0
+h2==4.4.1
+hpack==4.2.0
+hyperframe==6.2.1
+idna==3.22
+typing_extensions==4.16.0

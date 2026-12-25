@@ -1,0 +1,27 @@
+{
+  "id": "youtube-live-collector",
+  "kind": "collector",
+  "label": "YouTube 采集器",
+  "capabilities": [
+    "chat",
+    "superchat",
+    "membership",
+    "system"
+  ],
+  "config": [
+    {
+      "key": "roomId",
+      "type": "string",
+      "label": "房间号",
+      "tips": "YouTube 视频 ID（11 位）或任意直播链接，链接会被解析成 ID"
+    }
+  ],
+  "cmd": [
+    "{python}",
+    "-u",
+    "{collector}/collector.py",
+    "--roomId={config.roomId}",
+    "--home={homeUrl}",
+    "--session={session}"
+  ]
+}
