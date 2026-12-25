@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""离线契约自测：manifest + 零核心依赖 + 事件契约 + 发布包离线可跑。"""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(ROOT, "collector.py"), encoding="utf-8") as f:
+    SRC = f.read()
+SPEC = importlib.util.spec_from_file_location("ytc", os.path.join(ROOT, "collector.py"))
+M = importlib.util.module_from_spec(SPEC)
+sys.modules["ytc"] = M
+SPEC.loader.exec_module(M)
+
+
+class Msg:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+class ContractTest(unittest.TestCase):
+    def test_manifest_id_and_cmd_template(self):
+        with open(os.path.join(ROOT, "manifest.json"), encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual(m["id"], "youtube-live-collector")
+        self.assertEqual(m["kind"], "collector")
+        self.assertEqual(m["capabilities"], ["chat", "superchat", "membership", "system"])
+        self.assertEqual(m["cmd"], [
+            "{python}", "-u", "{collector}/collector.py",
+            "--roomId={config.roomId}", "--home={homeUrl}", "--session={session}",
+        ])
+        self.assertEqual([c["key"] for c in m["config"]], ["roomId"])
+
+    def test_no_core_imports_and_default_home(self):
+        for forbidden in ("import portcfg", "sys.path.insert(_BACKEND)", "cordis.patch.yml",
+                          "_BACKEND", "session.start", "session.end"):
+            self.assertNotIn(forbidden, SRC)
+        self.assertEqual(M._DEFAULT_HOME, "http://127.0.0.1:7390")
+
+    def test_normalize_and_id(self):
+        item = Msg(type="textMessage", messageType="textMessageEvent", message="你好",
+                   author=Msg(channelId="UC1", name="小王"), timestamp=1742000000123, id="msg-1")
+        e = M.normalize(item, "dQw4w9WgXcQ", "s1")
+        self.assertEqual(e["id"], "youtube:msg-1")
+        self.assertEqual(e["kind"], "chat")
+        self.assertEqual(e["platform"], "youtube")
+        self.assertEqual(e["session"], "s1")
+        self.assertNotIn("amount", e)
+        self.assertEqual(M.normalize(Msg(type="sponsorOnlyModeMessage", messageType="sponsorOnlyModeMessage"),
+                                     "dQw4w9WgXcQ", "s1"), None)
+
+    def test_currency_and_url(self):
+        self.assertEqual(M.to_yuan(1000, "JPY"), 48.0)
+        self.assertEqual(M.to_yuan(2.0, "USD"), 14.4)
+        self.assertEqual(M.parse_video_id("https://www.youtube.com/live/dQw4w9WgXcQ?si=x"), "dQw4w9WgXcQ")
+        self.assertEqual(M.parse_video_id("nope"), "")
+
+    def test_poster_batch_retry(self):
+        received = []
+
+        class FakeResp:
+            def __init__(self):
+                self.status = 200
+
+            def read(self):
+                return b'{"ok":true,"accepted":2,"dups":0}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        real_urlopen = urllib.request.urlopen
+        calls = [0]
+
+        def fake_urlopen(req, timeout=None):
+            calls[0] += 1
+            if calls[0] == 1:
+                raise urllib.error.HTTPError(req.full_url, 503, "down", {}, None)
+            received.append(json.loads(req.data))
+            return FakeResp()
+
+        urllib.request.urlopen = fake_urlopen
+        try:
+            p = M.Poster("http://127.0.0.1:7390", "s1", batch=2, flush_ms=200)
+            p._post_home([{"id": "a"}, {"id": "b"}])
+            self.assertEqual(p.failed, 2)
+            self.assertEqual(len(p._pending), 2)
+            p._requeue()
+            p.flush()
+            self.assertEqual(p.accepted, 2)
+            self.assertEqual(received, [{"session": "s1", "events": [{"id": "a"}, {"id": "b"}]}])
+        finally:
+            urllib.request.urlopen = real_urlopen
+
+    def test_live_end_emits_source_offline(self):
+        class EmptyItems:
+            def sync_items(self):
+                return []
+
+        class DeadChat:
+            is_alive = True
+            empty_rounds = 0
+
+            def get(self):
+                self.empty_rounds += 1
+                return EmptyItems()
+
+        class FakePytchat:
+            @staticmethod
+            def create(video_id, interruptable):
+                return DeadChat()
+
+        p = M.Poster("http://127.0.0.1:7390", "s1")
+        c = M.YouTubeCollector("dQw4w9WgXcQ", p)
+        c._consume(FakePytchat)
+        self.assertTrue(c._stop.is_set())
+        self.assertEqual(len(p._buf), 1)
+        self.assertEqual(p._buf[0]["kind"], "system")
+        self.assertEqual(p._buf[0]["text"], "source.offline")
+
+    def test_release_package_offline(self):
+        tgz = os.path.join(ROOT, "dist", "youtube-live-collector.tar.gz")
+        if not os.path.isfile(tgz):
+            self.skipTest("publish package not built; run scripts/pack-release.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["tar", "-xzf", tgz, "-C", tmp], check=True)
+            pkg = os.path.join(tmp, "youtube-live-collector")
+            for rel in ("manifest.json", "collector.py", "requirements.txt", "README.md",
+                        "docs/COLLECTOR-YOUTUBE.md", "tests/test_contract.py",
+                        "vendor/pytchat/__init__.py"):
+                self.assertTrue(os.path.isfile(os.path.join(pkg, rel)), rel)
+            code = (
+                "import sys, json; "
+                "sys.path.insert(0, %r); "
+                "sys.path.insert(0, %r); "
+                "import pytchat, collector; "
+                "assert collector._DEFAULT_HOME == 'http://127.0.0.1:7390'; "
+                "assert json.load(open(%r))['id'] == 'youtube-live-collector'; "
+                "print('OFFLINE_PKG_OK')"
+            ) % (pkg, os.path.join(pkg, "vendor"), os.path.join(pkg, "manifest.json"))
+            out = subprocess.check_output([sys.executable, "-c", code], cwd="/tmp", text=True)
+            self.assertIn("OFFLINE_PKG_OK", out)
+            res = subprocess.run([sys.executable, os.path.join(pkg, "collector.py")],
+                                 cwd="/tmp", capture_output=True, text=True)
+            self.assertEqual(res.returncode, 2)
+            self.assertIn("缺少或无法解析视频 ID", res.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

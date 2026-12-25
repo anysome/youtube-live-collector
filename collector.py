@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+YouTube 直播采集器（独立进程，不 import 家 / 舞台的代码）
+=========================================================
+
+它只做三件事（架构 §4）：
+  1. 用 pytchat 免 Key 拉四类直播事件（普通弹幕 / Super Chat / Super Sticker / 新会员）；
+  2. 把平台字段**翻译**成规范事件（`gift.valueYuan` 这种，平台字段不出采集器）；
+  3. 批量 POST 到家（默认 `http://127.0.0.1:7390/home/events`）。
+不做聚合、不推理、不碰音频、不知道舞台存在。
+
+契约见 docs/HOME-API.md。只走 `POST /home/events` 一条写入路径，不降级旧接口。
+
+用法：
+  python3 collector.py --roomId dQw4w9WgXcQ --home http://127.0.0.1:7390
+
+依赖：pytchat 已随组件发布包分发（vendor/），缺失时打日志空跑，不崩、不影响其它采集器
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import signal
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from typing import Any, Dict, List, Optional
+
+PLATFORM = "youtube"
+
+# 唯一握手点是 --home（家注入 {homeUrl}）；不读家的配置文件。
+_DEFAULT_HOME = "http://127.0.0.1:7390"
+_VENDOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor")
+if os.path.isdir(_VENDOR) and _VENDOR not in sys.path:
+    sys.path.insert(0, _VENDOR)
+
+# pytchat 消息类型 → 规范事件 kind（docs/HOME-API.md 的枚举）
+KIND_MAP = {
+    "textMessageEvent": "chat",
+    "superChatEvent": "superchat",
+    "superStickerEvent": "superchat",
+    "newSponsorEvent": "membership",
+}
+# 注意：sponsorOnlyModeMessage（仅会员可发言）是房间开关提示，不是会话信号，
+# 不入 KIND_MAP —— 落在「未知类型」里直接丢弃，别借 system 通道往上顶。
+
+VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+URL_RES = (
+    re.compile(r"(?:youtube\.com|youtu\.be)/(?:live|watch|embed|shorts)?[/=]?([A-Za-z0-9_-]{11})"),
+    re.compile(r"[?&]v=([A-Za-z0-9_-]{11})"),
+)
+
+# 金额：pytchat 的 amountValue 对某些币种是「显示单位」，currency 里能看出是哪种。
+CURRENCY_YUAN = {"CNY": 1.0, "USD": 7.2, "HKD": 0.92, "TWD": 0.23, "JPY": 0.048, "EUR": 7.8, "GBP": 9.1}
+
+
+def parse_video_id(room: str) -> str:
+    """从 videoId 或各种 YouTube 链接里抠出 11 位 ID。"""
+    value = (room or "").strip()
+    if VIDEO_ID_RE.match(value):
+        return value
+    for pattern in URL_RES:
+        m = pattern.search(value)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def to_text(v: Any) -> str:
+    return "" if v is None else (v if isinstance(v, str) else str(v))
+
+
+def to_millis(v: Any) -> int:
+    """兼容秒/毫秒/字符串/None；None 用当前时间。"""
+    now = int(time.time() * 1000)
+    if v is None or isinstance(v, bool):
+        return now
+    if isinstance(v, (int, float)):
+        n = int(v)
+        return n * 1000 if n < 1_000_000_000_000 else n
+    if isinstance(v, str) and v.strip():
+        try:
+            return to_millis(float(v))
+        except ValueError:
+            return now
+    return now
+
+
+def to_number(v: Any) -> float:
+    if v is None or isinstance(v, bool):
+        return 0.0
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        m = re.search(r"-?\d+(?:\.\d+)?", v.replace(",", ""))
+        return float(m.group(0)) if m else 0.0
+    return 0.0
+
+
+def to_yuan(amount: float, currency: str) -> float:
+    """superchat 金额统一成元（规范事件只有 valueYuan 一个口径）。"""
+    code = (currency or "CNY").upper()
+    rate = CURRENCY_YUAN.get(code, 1.0 if not code else 7.2)
+    return round(amount * rate, 2)
+
+
+def event_id(native_id: str, kind: str, ts: int, uid: str, text: str) -> str:
+    """稳定 id：平台有 msg id 就用，没有就按「同一条消息重连补读能算出同一个值」合成。"""
+    if native_id:
+        return f"{PLATFORM}:{native_id}"
+    raw = "\x1f".join([PLATFORM, kind, str(ts), uid, text])
+    return f"{PLATFORM}:{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:24]}"
+
+
+def normalize(item: Any, video_id: str, session: str) -> Optional[Dict[str, Any]]:
+    """pytchat 的一条消息 → 一条规范事件。解析不出来返回 None（不抛错）。"""
+    native_type = to_text(getattr(item, "type", ""))
+    message_type = to_text(getattr(item, "messageType", ""))
+    # pytchat 的 type 是 "textMessage"/"superChat"，messageType 带 "...Event"
+    if native_type and not native_type.endswith("Event"):
+        native_type = f"{native_type}Event"
+    kind = KIND_MAP.get(message_type) or KIND_MAP.get(native_type)
+    if kind is None:
+        return None
+
+    author = getattr(item, "author", None)
+    snippet = getattr(item, "snippet", None)
+    uid = to_text(getattr(author, "channelId", "") if author is not None else "")
+    name = to_text(getattr(author, "name", "") if author is not None else "")
+    text = to_text(getattr(item, "message", ""))
+    ts = to_millis(getattr(item, "timestamp", None))
+
+    amount = 0.0
+    currency = to_text(getattr(item, "currency", ""))
+    if kind == "superchat":
+        amount_value = getattr(item, "amountValue", None)
+        if amount_value is None and snippet is not None:
+            amount_value = getattr(snippet, "displayMessage", None)
+        if currency == "" and snippet is not None:
+            currency = to_text(getattr(snippet, "currency", ""))
+        amount = to_yuan(to_number(amount_value), currency)
+        if not text:
+            text = "[Super Sticker]" if message_type == "superStickerEvent" else "[Super Chat]"
+
+    if kind == "membership" and not text:
+        text = "[New Sponsor]"
+
+    evt: Dict[str, Any] = {
+        "id": event_id(to_text(getattr(item, "id", "")), kind, ts, uid, text),
+        "kind": kind,
+        "platform": PLATFORM,
+        "session": session,
+        "ts": ts,
+        "user": {
+            "uid": uid,
+            "name": name or "观众",
+            "masked": False,
+            "guardLevel": 0,
+            "isAdmin": False,
+        },
+        "text": text,
+        # 只给 superchat / membership 带 amount，符合「字段只加不删」的最小面
+    }
+    if kind == "superchat" or kind == "membership":
+        evt["amount"] = amount
+    if kind == "membership":
+        evt["gift"] = {"name": "会员", "count": 1, "valueYuan": amount}
+    return evt
+
+
+class Poster:
+    """批量上报：攒一批一次性 POST 到 /home/events，失败的放回缓冲下轮重试。"""
+
+    def __init__(self, home: str, session: str, batch: int = 20, flush_ms: int = 200,
+                 timeout: float = 5.0) -> None:
+        self.base = home.rstrip("/")
+        self.session = session
+        self.batch = max(1, batch)
+        self.flush_s = max(0.02, flush_ms / 1000.0)
+        self.timeout = timeout
+        self._buf: List[Dict[str, Any]] = []
+        self._pending: List[Dict[str, Any]] = []
+        self._lock = threading.Lock()
+        self._last_flush = time.time()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self.accepted = 0
+        self.dups = 0
+        self.rejected = 0
+        self.failed = 0
+
+    # ---- 对外 ----
+
+    def add(self, evt: Dict[str, Any]) -> None:
+        with self._lock:
+            self._buf.append(evt)
+            due = len(self._buf) >= self.batch or (time.time() - self._last_flush) >= self.flush_s
+        if due:
+            self.flush()
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self.flush()
+        self.flush()   # 收尾再吐一次，把上一轮失败进 _pending 的重播放出去
+
+    def pending_len(self) -> int:
+        """还没吐出去、等着下轮重试的条数（等于 _buf 里待重发的量）。"""
+        with self._lock:
+            return len(self._pending) + len(self._buf)
+
+    # ---- 内部 ----
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            self._stop.wait(self.flush_s)
+            self.flush()
+
+    def flush(self) -> None:
+        with self._lock:
+            if not self._buf:
+                return
+            items, self._buf = self._buf, []
+            self._last_flush = time.time()
+        self._post_home(items)
+        self._requeue()
+
+    def _requeue(self) -> None:
+        """没吐出去的重放回缓冲（保序），下一轮重试。"""
+        with self._lock:
+            if not self._pending:
+                return
+            self._buf = self._pending + self._buf
+            self._pending = []
+
+    def _post_home(self, items: List[Dict[str, Any]]) -> None:
+        body = json.dumps({"session": self.session, "events": items}, ensure_ascii=False).encode()
+        req = urllib.request.Request(
+            f"{self.base}/home/events", data=body, method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                data = json.loads(resp.read() or b"{}")
+            self.accepted += int(data.get("accepted") or 0)
+            self.dups += int(data.get("dups") or 0)
+            self.rejected += len(data.get("rejected") or [])
+            for r in (data.get("rejected") or [])[:3]:
+                print(f"[{PLATFORM}] 家拒收 #{r.get('index')}: {r.get('reason')}", file=sys.stderr, flush=True)
+            return
+        except urllib.error.HTTPError as e:
+            self.failed += len(items)
+            self._pending = items
+            print(f"[{PLATFORM}] 上报失败 HTTP {e.code}，{len(items)} 条下轮重试", file=sys.stderr, flush=True)
+        except Exception as e:  # noqa: BLE001 - 网络抖动不该让采集器挂掉
+            self.failed += len(items)
+            self._pending = items
+            print(f"[{PLATFORM}] 上报失败 {e}，{len(items)} 条下轮重试", file=sys.stderr, flush=True)
+
+
+class YouTubeCollector:
+    """pytchat 采集：断线退避重连 + 断点续传（以 id 去重为主，家兜底）。"""
+
+    def __init__(self, video_id: str, poster: Poster, max_restarts: int = 20,
+                 stale_after_ms: int = 120_000) -> None:
+        self.video_id = video_id
+        self.poster = poster
+        self.max_restarts = max_restarts
+        self.stale_after_ms = stale_after_ms
+        self._stop = threading.Event()
+        self._seen: Dict[str, float] = {}
+        self._last_event_at = int(time.time() * 1000)
+        self._chat: Any = None
+        self.emitted = 0
+        self.duplicates = 0
+
+    def stop(self) -> None:
+        self._stop.set()
+        self.close()
+
+    def close(self) -> None:
+        chat, self._chat = self._chat, None
+        if chat is None:
+            return
+        for name in ("terminate", "close"):
+            fn = getattr(chat, name, None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:  # noqa: BLE001
+                    pass
+                break
+
+    def run(self) -> None:
+        pytchat = self._import_pytchat()
+        if pytchat is None:
+            while not self._stop.is_set():
+                self._stop.wait(1.0)
+            return
+        restarts = 0
+        while not self._stop.is_set():
+            try:
+                self._consume(pytchat)
+                restarts = 0
+            except Exception as e:  # noqa: BLE001 - 网络/协议异常一律重连
+                restarts += 1
+                delay = min(1.0 * (2 ** min(restarts - 1, 16)), 60.0)
+                print(f"[{PLATFORM}] 采集异常 #{restarts}: {e}；{delay:.0f}s 后重连", file=sys.stderr, flush=True)
+                self.emit_system(f"source.offline: {e}")
+                if restarts >= self.max_restarts:
+                    print(f"[{PLATFORM}] 重连 {restarts} 次仍失败，停采", file=sys.stderr, flush=True)
+                    return
+                if self._stop.wait(delay):
+                    return
+
+    def _import_pytchat(self) -> Any:
+        try:
+            import pytchat  # type: ignore
+            return pytchat
+        except Exception as e:  # noqa: BLE001
+            print(f"[{PLATFORM}] 缺 pytchat（{e.__class__.__name__}: {e}）；"
+                  f"组件发布包应自带 vendor/pytchat；当前空跑。", file=sys.stderr, flush=True)
+            return None
+
+    @staticmethod
+    def _alive(chat: Any) -> bool:
+        """pytchat 的 is_alive 是属性（旧版可能是方法），两种都兼容。"""
+        value = getattr(chat, "is_alive", True)
+        return bool(value() if callable(value) else value)
+
+    def _consume(self, pytchat: Any) -> None:
+        print(f"[{PLATFORM}] 连接视频 {self.video_id}", file=sys.stderr, flush=True)
+        chat = pytchat.create(video_id=self.video_id, interruptable=False)
+        self._chat = chat
+        try:
+            empty_rounds = 0
+            while not self._stop.is_set() and self._alive(chat):
+                n = self._drain(chat)
+                empty_rounds = 0 if n > 0 else empty_rounds + 1
+                if empty_rounds >= 2:
+                    print(f"[{PLATFORM}] 直播已结束（无新消息）", file=sys.stderr, flush=True)
+                    self.emit_system("source.offline")
+                    # 终态：判直播结束就不再重连。只 return 的话 run() 的 while 会立刻
+                    # 重新拉同一个房间，2 秒后再判一次结束 → 无限刷 source.offline。
+                    self._stop.set()
+                    return
+                if self._stop.wait(1.0):
+                    return
+                if int(time.time() * 1000) - self._last_event_at > self.stale_after_ms:
+                    raise TimeoutError("长时间无事件，强制重连")
+        finally:
+            self.close()
+
+    def _drain(self, chat: Any) -> int:
+        try:
+            items = chat.get()
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(f"pytchat.get failed: {e}") from e
+        if not items:
+            return 0
+        try:
+            batch: List[Any] = list(items.sync_items())
+        except AttributeError:
+            batch = items if isinstance(items, list) else list(items)
+        count = 0
+        for item in batch:
+            if self._stop.is_set():
+                break
+            evt = normalize(item, self.video_id, self.poster.session)
+            if evt is None:
+                continue
+            if self._is_duplicate(evt["id"]):
+                self.duplicates += 1
+                continue
+            count += 1
+            self.emitted += 1
+            self._last_event_at = int(time.time() * 1000)
+            self.poster.add(evt)
+            print(f"[{PLATFORM}] {evt['kind']} {evt['user']['name']}: {evt['text'][:40]}",
+                  file=sys.stderr, flush=True)
+        return count
+
+    def _is_duplicate(self, eid: str, window_ms: int = 10 * 60 * 1000) -> bool:
+        now = int(time.time() * 1000)
+        if len(self._seen) > 2048:
+            self._seen = {k: v for k, v in self._seen.items() if v >= now - window_ms}
+        if eid in self._seen:
+            return True
+        self._seen[eid] = now
+        return False
+
+    def emit_system(self, text: str) -> None:
+        ts = int(time.time() * 1000)
+        evt = {
+            "id": event_id("", "system", ts, "", text),
+            "kind": "system",
+            "platform": PLATFORM,
+            "session": self.poster.session,
+            "ts": ts,
+            "user": {"uid": "", "name": "system", "masked": False, "guardLevel": 0, "isAdmin": False},
+            "text": text,
+        }
+        self._last_event_at = ts
+        self.poster.add(evt)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="YouTube 直播采集器")
+    ap.add_argument("--roomId", default="", help="videoId 或直播间链接")
+    ap.add_argument("--home", default=_DEFAULT_HOME, help="家的地址（控制端口）")
+    ap.add_argument("--session", default="", help="场次 id，缺省由家分配")
+    ap.add_argument("--batch", type=int, default=20, help="批量上报条数")
+    ap.add_argument("--flush-ms", type=int, default=200, help="批量上报间隔")
+    ap.add_argument("--stale-after-ms", type=int, default=120_000, help="多久没事件判卡死")
+    ap.add_argument("--max-restarts", type=int, default=20)
+    args = ap.parse_args()
+
+    session = args.session or time.strftime("%Y%m%d-%H%M%S")
+    video_id = parse_video_id(args.roomId)
+    if not video_id:
+        print(f"[{PLATFORM}] 缺少或无法解析视频 ID：--roomId {args.roomId!r}", file=sys.stderr, flush=True)
+        return 2
+
+    poster = Poster(args.home, session, batch=args.batch, flush_ms=args.flush_ms)
+    poster.start()
+    collector = YouTubeCollector(video_id, poster, max_restarts=args.max_restarts,
+                                 stale_after_ms=args.stale_after_ms)
+
+    def _on_term(*_a: Any) -> None:
+        collector.stop()
+
+    signal.signal(signal.SIGTERM, _on_term)
+    signal.signal(signal.SIGINT, _on_term)
+
+    print(f"[{PLATFORM}] 启动：video={video_id} home={poster.base} session={session}",
+          file=sys.stderr, flush=True)
+    try:
+        collector.run()
+    finally:
+        poster.stop()
+        print(f"[{PLATFORM}] 退出：转发 {collector.emitted} 条，去重 {collector.duplicates} 条，"
+              f"家收 {poster.accepted} 条，未投出 {poster.pending_len()} 条，失败 {poster.failed} 次",
+              file=sys.stderr, flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

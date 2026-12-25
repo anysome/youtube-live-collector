@@ -1,0 +1,31 @@
+# YouTube 采集器独立仓 CI：全离线契约自测 + 发布可运行包校验（不连 YouTube / 不装运行期依赖）。
+main:
+  push:
+    - name: offline-contract
+      docker:
+        image: python:3.12
+      stages:
+        - name: test
+          script: |
+            set -e
+            python3 -m unittest discover -s tests -v
+        - name: package
+          script: |
+            set -e
+            sh scripts/pack-release.sh
+            python3 -m unittest discover -s tests -v
+
+  pull_request:
+    - name: offline-contract
+      docker:
+        image: python:3.12
+      stages:
+        - name: test
+          script: |
+            set -e
+            python3 -m unittest discover -s tests -v
+        - name: package
+          script: |
+            set -e
+            sh scripts/pack-release.sh
+            python3 -m unittest discover -s tests -v
