@@ -4,11 +4,15 @@ YouTube 直播采集器独立组件，组件 id 为 `youtube-live-collector`。
 从家仓 `asfun/dsh-fun-live` 的 `backend/collectors/youtube/` 拆出（Ref asfun/dsh-fun-live#119、asfun/youtube-live-collector#1）。
 
 - 只做三件事：用 `pytchat` 拉四类直播事件（普通弹幕 / Super Chat / Super Sticker / 新会员）、
-  把平台字段翻译成规范事件、批量 `POST /home/events` 到家。
+  把平台字段翻译成规范事件、批量 `POST /funlive/home/events` 到家。
 - 不聚合、不推理、不碰音频、不知道舞台存在；不 import 家或舞台的任何模块，不读 `cordis.patch.yml` / `portcfg`。
 - 唯一握手点 `--home=<homeUrl>`（默认 `http://127.0.0.1:7390`，运行时由家注入 `{homeUrl}`）。
 
 ## 交付与接入
+
+**兼容性前提：须家仓 `asfun/dsh-fun-live` ≥ 0.3.0**（接口迁移见 asfun/dsh-fun-live#133）。
+本采集器只向 `POST /funlive/home/events` 上报；家仓 0.2.x 及更早版本仅提供 `/home/events`（新路径落 404），
+混用会导致整批事件反复重试并刷日志，请先升级家仓再接入本组件。
 
 从本仓 [Release 附件](https://cnb.cool/asfun/youtube-live-collector/-/releases/download/v0.2.0/youtube-live-collector.tar.gz)
 下载可运行包 `youtube-live-collector.tar.gz`（已含 `pytchat` 及全部传递依赖，位于 `vendor/`），
@@ -49,7 +53,7 @@ python3 collector.py --roomId dQw4w9WgXcQ --home http://127.0.0.1:7390 --session
 规范事件与场次归属以家仓 `docs/COMPONENT-INTEGRATION.md` / `docs/HOME-API.md` 为唯一事实源，
 完整映射、金额换算与稳定性说明见 [`docs/COLLECTOR-YOUTUBE.md`](docs/COLLECTOR-YOUTUBE.md)。
 
-- 只走 `POST /home/events` 一条写入路径，无 `/api/*` 依赖。
+- 只走 `POST /funlive/home/events` 一条写入路径，无 `/api/*` 依赖。
 - 稳定 `id`：平台 `msgId` 优先（`youtube:<msgId>`），否则按 `platform|kind|ts|uid|text` 的 sha1 前 24 位合成，重连补读值一致。
 - `system` 事件只写 `source.offline`（掉线 / 直播结束），**不写 `session.start` / `session.end`**（收场写权只归家）。
 

@@ -80,8 +80,11 @@ class ContractTest(unittest.TestCase):
         real_urlopen = urllib.request.urlopen
         calls = [0]
 
+        urls = []
+
         def fake_urlopen(req, timeout=None):
             calls[0] += 1
+            urls.append(req.full_url)
             if calls[0] == 1:
                 raise urllib.error.HTTPError(req.full_url, 503, "down", {}, None)
             received.append(json.loads(req.data))
@@ -97,8 +100,14 @@ class ContractTest(unittest.TestCase):
             p.flush()
             self.assertEqual(p.accepted, 2)
             self.assertEqual(received, [{"session": "s1", "events": [{"id": "a"}, {"id": "b"}]}])
+            self.assertEqual(urls, ["http://127.0.0.1:7390/funlive/home/events"] * 2)
         finally:
             urllib.request.urlopen = real_urlopen
+
+    def test_no_legacy_home_events_path(self):
+        self.assertNotIn('"/home/events"', SRC)
+        self.assertNotIn("'/home/events'", SRC)
+        self.assertIn('f"{self.base}/funlive/home/events"', SRC)
 
     def test_live_end_emits_source_offline(self):
         class EmptyItems:
