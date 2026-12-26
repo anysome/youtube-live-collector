@@ -7,10 +7,10 @@ YouTube 直播采集器（独立进程，不 import 家 / 舞台的代码）
 它只做三件事（架构 §4）：
   1. 用 pytchat 免 Key 拉四类直播事件（普通弹幕 / Super Chat / Super Sticker / 新会员）；
   2. 把平台字段**翻译**成规范事件（`gift.valueYuan` 这种，平台字段不出采集器）；
-  3. 批量 POST 到家（默认 `http://127.0.0.1:7390/home/events`）。
+  3. 批量 POST 到家（默认 `http://127.0.0.1:7390/funlive/home/events`）。
 不做聚合、不推理、不碰音频、不知道舞台存在。
 
-契约见 docs/HOME-API.md。只走 `POST /home/events` 一条写入路径，不降级旧接口。
+契约见 docs/HOME-API.md。只走 `POST /funlive/home/events` 一条写入路径，不降级旧接口。
 
 用法：
   python3 collector.py --roomId dQw4w9WgXcQ --home http://127.0.0.1:7390
@@ -176,7 +176,7 @@ def normalize(item: Any, video_id: str, session: str) -> Optional[Dict[str, Any]
 
 
 class Poster:
-    """批量上报：攒一批一次性 POST 到 /home/events，失败的放回缓冲下轮重试。"""
+    """批量上报：攒一批一次性 POST 到 /funlive/home/events，失败的放回缓冲下轮重试。"""
 
     def __init__(self, home: str, session: str, batch: int = 20, flush_ms: int = 200,
                  timeout: float = 5.0) -> None:
@@ -246,7 +246,7 @@ class Poster:
     def _post_home(self, items: List[Dict[str, Any]]) -> None:
         body = json.dumps({"session": self.session, "events": items}, ensure_ascii=False).encode()
         req = urllib.request.Request(
-            f"{self.base}/home/events", data=body, method="POST",
+            f"{self.base}/funlive/home/events", data=body, method="POST",
             headers={"Content-Type": "application/json"},
         )
         try:

@@ -24,7 +24,7 @@
 ## 写出去的形状
 
 ```
-POST {homeUrl}/home/events
+POST {homeUrl}/funlive/home/events
 { "session": "20261216-001",
   "events": [ { "id": "youtube:abc", "kind": "chat", "platform": "youtube",
                 "session": "20261216-001", "ts": 1742000000123,
@@ -37,7 +37,7 @@ POST {homeUrl}/home/events
   `platform|kind|ts|uid|text` 的 sha1 前 24 位合成，重连补读能算出同一个值，家按它去重。
 - 必填三件套 `id / kind / ts` 一定带上，`user` 缺失时按匿名观众（`name: "观众"`）。
 - `amount` 只在 `superchat` / `membership` 出现；`gift` 只在 `membership` 出现。
-- 只走 `/home/events` 一条写入路径；写入失败（含 404）整批放回缓冲下一轮重试，不降级旧接口。
+- 只走 `/funlive/home/events` 一条写入路径；写入失败（含 404）整批放回缓冲下一轮重试，不降级旧接口。
 
 ## 场次归属
 
