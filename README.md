@@ -28,8 +28,8 @@ tar -xzf youtube-live-collector.tar.gz -C <dsh-fun-live>/backend/collectors/
 - 私有运行数据按新 id 落 `DATA_ROOT/youtube-live-collector/`，旧 `DATA_ROOT/youtube-collector/` 不自动迁移。
 - 解压目录需由家仓 `.gitignore` 排除；切换前先清空旧副本，避免同 id 被 `components.scan()` 静默去重跳过一个。
 
-包内根目录：`manifest.json`、`collector.py`、`requirements.txt`、`README.md`、
-`docs/COLLECTOR-YOUTUBE.md`、`tests/`、`vendor/`。
+包内根目录：`manifest.json`、`collector.py`、`requirements.txt`、`vendor/`
+（只含运行必需文件，不含文档与测试代码）。
 
 ## 手动启动
 
