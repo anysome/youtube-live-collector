@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 
@@ -132,6 +133,16 @@ class ContractTest(unittest.TestCase):
             out = subprocess.check_output(
                 [sys.executable, "-c", probe, os.path.join(sub, "collector.py")], text=True)
             self.assertEqual(json.loads(out), [home_vendor])
+
+    def test_runtime_version_guard_and_syntax_hint(self):
+        """低版本 Python 与 vendor 语法不兼容要给出可读提示，而不是裸 SyntaxError。"""
+        self.assertIn("sys.version_info < (3, 10)", SRC)
+        self.assertIn("except SyntaxError as e:", SRC)
+        self.assertIn("Python 3.10+", SRC)
+        p = M.Poster("http://127.0.0.1:7390", "s1")
+        c = M.YouTubeCollector("dQw4w9WgXcQ", p)
+        with unittest.mock.patch.object(M.sys, "version_info", (3, 9, 18)):
+            self.assertIsNone(c._import_pytchat())
 
     def test_no_legacy_home_events_path(self):
         self.assertNotIn('"/home/events"', SRC)

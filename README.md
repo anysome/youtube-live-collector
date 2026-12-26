@@ -14,12 +14,12 @@ YouTube 直播采集器独立组件，组件 id 为 `youtube-live-collector`。
 本采集器只向 `POST /funlive/home/events` 上报；家仓 0.2.x 及更早版本仅提供 `/home/events`（新路径落 404），
 混用会导致整批事件反复重试并刷日志，请先升级家仓再接入本组件。
 
-从本仓 [Release 附件](https://cnb.cool/asfun/youtube-live-collector/-/releases/download/v0.2.0/youtube-live-collector.tar.gz)
+从本仓 [Release 附件](https://cnb.cool/asfun/youtube-live-collector/-/releases/download/v0.3.0/youtube-live-collector.tar.gz)
 下载可运行包 `youtube-live-collector.tar.gz`（已含 `pytchat` 及全部传递依赖，位于 `vendor/`），
 **解压到家仓 `backend/collectors/youtube-live-collector/`**：
 
 ```sh
-curl -fLO https://cnb.cool/asfun/youtube-live-collector/-/releases/download/v0.2.0/youtube-live-collector.tar.gz
+curl -fLO https://cnb.cool/asfun/youtube-live-collector/-/releases/download/v0.3.0/youtube-live-collector.tar.gz
 tar -xzf youtube-live-collector.tar.gz -C <dsh-fun-live>/backend/collectors/
 ```
 
@@ -46,7 +46,10 @@ python3 collector.py --roomId dQw4w9WgXcQ --home http://127.0.0.1:7390 --session
 | `--stale-after-ms` | 多久没事件判卡死并重连（默认 120s） |
 | `--max-restarts` | 连续重连上限（默认 20） |
 
-`pytchat` 随包分发；缺失时采集器不崩，打日志空跑，其它采集器链路照常跑。
+**运行期要求 Python ≥ 3.10（推荐 3.12）**：离线依赖 `anyio 4.16` 用了 3.10 的 `match` 语法；
+若用 Python 3.9 等低版本启动 `vendor/pytchat`，会报 `SyntaxError: invalid syntax (_lazyimport.py, line 131)`。
+出现该报错时检查 `python3 --version`，改用 3.10+ 的解释器（如 `python3.12 collector.py ...`）即可，
+不用重装依赖。`pytchat` 随包分发；缺失时采集器不崩，打日志空跑，其它采集器链路照常跑。
 看到 `缺 pytchat（ModuleNotFoundError: No module named 'pytchat'）` 说明当前跑的是仓库源码或未解压发布包的目录：
 请从 [Release 附件](https://cnb.cool/asfun/youtube-live-collector/-/releases) 下载 `youtube-live-collector.tar.gz`
 并解压到家仓 `backend/collectors/`，确保 `vendor/pytchat` 与 `collector.py` 在同一目录（或家仓 `backend/vendor/`）。

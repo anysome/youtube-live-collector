@@ -15,7 +15,8 @@ YouTube 直播采集器（独立进程，不 import 家 / 舞台的代码）
 用法：
   python3 collector.py --roomId dQw4w9WgXcQ --home http://127.0.0.1:7390
 
-依赖：pytchat 已随组件发布包分发（vendor/），缺失时打日志空跑，不崩、不影响其它采集器
+依赖：pytchat 已随组件发布包分发（vendor/），要求 Python ≥ 3.10（anyio 4.16 用了 3.10 的 match 语法）；
+缺失或运行期不满足时打日志空跑，不崩、不影响其它采集器
 """
 
 from __future__ import annotations
@@ -52,6 +53,14 @@ def _vendor_paths() -> List[str]:
 for _p in reversed(_vendor_paths()):
     if _p not in sys.path:
         sys.path.insert(0, _p)
+
+
+def _runtime_error() -> str:
+    """发布包离线依赖（anyio 4.16 等）需要 Python ≥ 3.10；低版本先于 import 拦住。"""
+    if sys.version_info < (3, 10):
+        return (f"Python {sys.version_info[0]}.{sys.version_info[1]} < 3.10；"
+                "离线依赖 anyio 4.16 使用 3.10 的 match 语法，请改用 Python 3.10+（推荐 3.12）")
+    return ""
 
 
 # pytchat 消息类型 → 规范事件 kind（docs/HOME-API.md 的枚举）
@@ -337,6 +346,11 @@ class YouTubeCollector:
                     return
 
     def _import_pytchat(self) -> Any:
+        bad_runtime = _runtime_error()
+        if bad_runtime:
+            print(f"[{PLATFORM}] 运行期不兼容：{bad_runtime}；当前空跑。",
+                  file=sys.stderr, flush=True)
+            return None
         try:
             import pytchat  # type: ignore
             return pytchat
@@ -345,6 +359,11 @@ class YouTubeCollector:
                 raise
             print(f"[{PLATFORM}] 缺 pytchat（{e.__class__.__name__}: {e}）；"
                   f"请解压组件发布包 vendor/pytchat 后再启动；当前空跑。", file=sys.stderr, flush=True)
+            return None
+        except SyntaxError as e:
+            print(f"[{PLATFORM}] 加载 pytchat 失败（SyntaxError: {e}，{e.filename}:{e.lineno}）；"
+                  "多为 vendor/ 内传递依赖与当前 Python 版本不匹配（需 ≥ 3.10，推荐 3.12）；"
+                  "请确认用发布包配套 Python 启动，当前空跑。", file=sys.stderr, flush=True)
             return None
         except Exception as e:  # noqa: BLE001
             print(f"[{PLATFORM}] 加载 pytchat 失败（{e.__class__.__name__}: {e}）；当前空跑。",

@@ -12,13 +12,19 @@ if [ ! -d "$WHEELS" ]; then
     exit 1
 fi
 
+python3 - <<'PYCHECK'
+import sys
+if sys.version_info < (3, 10):
+    sys.exit("构建需要 Python >= 3.10（anyio 4.16 使用 3.10 的 match 语法），当前 %d.%d" % sys.version_info[:2])
+PYCHECK
+
 rm -rf vendor dist
 mkdir -p vendor dist/youtube-live-collector
 
 python3 -m pip install --no-compile --no-index --find-links="$WHEELS" --target vendor -r requirements.txt
 
-# 发布包必须自带 vendor/pytchat，缺依赖的构建直接失败，别把空跑包发出去。
-python3 -c 'import sys; sys.path.insert(0, "vendor"); import pytchat, httpx'
+# 发布包必须自带 vendor/pytchat，且同版本 Python 能真正加载（抓出传递依赖语法不兼容）。
+python3 -c 'import sys; sys.path.insert(0, "vendor"); import pytchat, httpx, anyio'
 
 cp manifest.json collector.py requirements.txt README.md dist/youtube-live-collector/
 cp -R docs dist/youtube-live-collector/docs
