@@ -104,6 +104,35 @@ class ContractTest(unittest.TestCase):
         finally:
             urllib.request.urlopen = real_urlopen
 
+    def test_vendor_discovery(self):
+        """家仓 backend/collectors/<dir>/ 与解压包根目录两种布局都能找到 vendor。"""
+        probe = (
+            "import importlib.util, json, sys; "
+            "spec = importlib.util.spec_from_file_location('ytc', sys.argv[1]); "
+            "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+            "print(json.dumps(m._vendor_paths()))"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = os.path.join(tmp, "youtube-live-collector")
+            os.makedirs(pkg)
+            src = os.path.join(pkg, "collector.py")
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(SRC)
+            here_vendor = os.path.join(pkg, "vendor")
+            os.makedirs(here_vendor)
+            out = subprocess.check_output([sys.executable, "-c", probe, src], text=True)
+            self.assertEqual(json.loads(out), [here_vendor])
+
+            sub = os.path.join(tmp, "backend", "collectors", "youtube-live-collector")
+            os.makedirs(sub)
+            home_vendor = os.path.join(tmp, "backend", "vendor")
+            os.makedirs(home_vendor)
+            with open(os.path.join(sub, "collector.py"), "w", encoding="utf-8") as f:
+                f.write(SRC)
+            out = subprocess.check_output(
+                [sys.executable, "-c", probe, os.path.join(sub, "collector.py")], text=True)
+            self.assertEqual(json.loads(out), [home_vendor])
+
     def test_no_legacy_home_events_path(self):
         self.assertNotIn('"/home/events"', SRC)
         self.assertNotIn("'/home/events'", SRC)

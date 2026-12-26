@@ -17,10 +17,16 @@ mkdir -p vendor dist/youtube-live-collector
 
 python3 -m pip install --no-compile --no-index --find-links="$WHEELS" --target vendor -r requirements.txt
 
+# 发布包必须自带 vendor/pytchat，缺依赖的构建直接失败，别把空跑包发出去。
+python3 -c 'import sys; sys.path.insert(0, "vendor"); import pytchat, httpx'
+
 cp manifest.json collector.py requirements.txt README.md dist/youtube-live-collector/
 cp -R docs dist/youtube-live-collector/docs
 cp -R tests dist/youtube-live-collector/tests
 cp -R vendor dist/youtube-live-collector/vendor
+
+# 不把运行期 __pycache__ 打进包，保持解压目录干净。
+find dist/youtube-live-collector -name '__pycache__' -type d -prune -exec rm -rf {} +
 
 tar -czf dist/youtube-live-collector.tar.gz -C dist youtube-live-collector
 echo "release package: dist/youtube-live-collector.tar.gz"
