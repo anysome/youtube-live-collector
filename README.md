@@ -10,6 +10,10 @@ YouTube 直播采集器独立组件，组件 id 为 `youtube-live-collector`。
 
 ## 交付与接入
 
+**兼容性前提：须家仓 `asfun/dsh-fun-live` ≥ 0.3.0**（接口迁移见 asfun/dsh-fun-live#133）。
+本采集器只向 `POST /funlive/home/events` 上报；家仓 0.2.x 及更早版本仅提供 `/home/events`（新路径落 404），
+混用会导致整批事件反复重试并刷日志，请先升级家仓再接入本组件。
+
 从本仓 [Release 附件](https://cnb.cool/asfun/youtube-live-collector/-/releases/download/v0.2.0/youtube-live-collector.tar.gz)
 下载可运行包 `youtube-live-collector.tar.gz`（已含 `pytchat` 及全部传递依赖，位于 `vendor/`），
 **解压到家仓 `backend/collectors/youtube-live-collector/`**：
