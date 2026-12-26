@@ -37,9 +37,22 @@ PLATFORM = "youtube"
 
 # 唯一握手点是 --home（家注入 {homeUrl}）；不读家的配置文件。
 _DEFAULT_HOME = "http://127.0.0.1:7390"
-_VENDOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor")
-if os.path.isdir(_VENDOR) and _VENDOR not in sys.path:
-    sys.path.insert(0, _VENDOR)
+
+
+def _vendor_paths() -> List[str]:
+    """兼容两种运行布局：家仓 backend/collectors/<dir>/ 与解压包根目录。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [os.path.join(here, "vendor")]
+    collectors_dir = os.path.dirname(here)
+    if os.path.basename(collectors_dir) == "collectors":
+        candidates.append(os.path.join(os.path.dirname(collectors_dir), "vendor"))
+    return [p for p in candidates if os.path.isdir(p)]
+
+
+for _p in reversed(_vendor_paths()):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
 
 # pytchat 消息类型 → 规范事件 kind（docs/HOME-API.md 的枚举）
 KIND_MAP = {
@@ -327,9 +340,15 @@ class YouTubeCollector:
         try:
             import pytchat  # type: ignore
             return pytchat
-        except Exception as e:  # noqa: BLE001
+        except ImportError as e:
+            if e.name != "pytchat":
+                raise
             print(f"[{PLATFORM}] 缺 pytchat（{e.__class__.__name__}: {e}）；"
-                  f"组件发布包应自带 vendor/pytchat；当前空跑。", file=sys.stderr, flush=True)
+                  f"请解压组件发布包 vendor/pytchat 后再启动；当前空跑。", file=sys.stderr, flush=True)
+            return None
+        except Exception as e:  # noqa: BLE001
+            print(f"[{PLATFORM}] 加载 pytchat 失败（{e.__class__.__name__}: {e}）；当前空跑。",
+                  file=sys.stderr, flush=True)
             return None
 
     @staticmethod
