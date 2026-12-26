@@ -47,6 +47,10 @@ python3 collector.py --roomId dQw4w9WgXcQ --home http://127.0.0.1:7390 --session
 | `--max-restarts` | 连续重连上限（默认 20） |
 
 `pytchat` 随包分发；缺失时采集器不崩，打日志空跑，其它采集器链路照常跑。
+看到 `缺 pytchat（ModuleNotFoundError: No module named 'pytchat'）` 说明当前跑的是仓库源码或未解压发布包的目录：
+请从 [Release 附件](https://cnb.cool/asfun/youtube-live-collector/-/releases) 下载 `youtube-live-collector.tar.gz`
+并解压到家仓 `backend/collectors/`，确保 `vendor/pytchat` 与 `collector.py` 在同一目录（或家仓 `backend/vendor/`）。
+仓库源码本身不提交 `vendor/`，由 `scripts/pack-release.sh` 从 `wheels/` 离线装入发布包。
 
 ## 事件契约
 
