@@ -182,10 +182,11 @@ class ContractTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["tar", "-xzf", tgz, "-C", tmp], check=True)
             pkg = os.path.join(tmp, "youtube-live-collector")
-            for rel in ("manifest.json", "collector.py", "requirements.txt", "README.md",
-                        "docs/COLLECTOR-YOUTUBE.md", "tests/test_contract.py",
+            for rel in ("manifest.json", "collector.py", "requirements.txt",
                         "vendor/pytchat/__init__.py"):
                 self.assertTrue(os.path.isfile(os.path.join(pkg, rel)), rel)
+            self.assertEqual(sorted(os.listdir(pkg)),
+                             ["collector.py", "manifest.json", "requirements.txt", "vendor"])
             code = (
                 "import sys, json; "
                 "sys.path.insert(0, %r); "
