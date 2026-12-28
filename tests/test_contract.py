@@ -228,15 +228,13 @@ class ContractTest(unittest.TestCase):
                     os.makedirs(os.path.dirname(target), exist_ok=True)
                     with z.open(n) as src, open(target, "wb") as dst:
                         dst.write(src.read())
+        # 仅把 _utils 作为独立模块加载，避免临时目录污染 sys.path 与 httpx 包缓存。
         sys.path.insert(0, self._httpx_dir)
         try:
-            from httpx._utils import get_environment_proxies, URLPattern
+            import httpx._utils as utils
+            return utils.get_environment_proxies, utils.URLPattern
         finally:
             sys.path.remove(self._httpx_dir)
-            for k in list(sys.modules):
-                if k == "httpx" or k.startswith("httpx.") or k == "idna" or k.startswith("idna."):
-                    sys.modules.pop(k, None)
-        return get_environment_proxies, URLPattern
 
     def setUp(self):
         self._httpx_dir = tempfile.mkdtemp(prefix="ytc-httpx-")
