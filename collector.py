@@ -499,16 +499,28 @@ class YouTubeCollector:
         self.poster.add(evt)
 
 
+def apply_proxy(proxy: str) -> None:
+    """manifest 的 proxy 有值时，给当前进程设 HTTP_PROXY / HTTPS_PROXY。"""
+    value = (proxy or "").strip()
+    if not value:
+        return
+    os.environ["HTTP_PROXY"] = value
+    os.environ["HTTPS_PROXY"] = value
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="YouTube 直播采集器")
     ap.add_argument("--roomId", default="", help="videoId 或直播间链接")
     ap.add_argument("--home", default=_DEFAULT_HOME, help="家的地址（控制端口）")
     ap.add_argument("--session", default="", help="场次 id，缺省由家分配")
+    ap.add_argument("--proxy", default="", help="代理地址，配置后设 HTTP_PROXY / HTTPS_PROXY")
     ap.add_argument("--batch", type=int, default=20, help="批量上报条数")
     ap.add_argument("--flush-ms", type=int, default=200, help="批量上报间隔")
     ap.add_argument("--stale-after-ms", type=int, default=120_000, help="多久没事件判卡死")
     ap.add_argument("--max-restarts", type=int, default=20)
     args = ap.parse_args()
+
+    apply_proxy(args.proxy)
 
     session = args.session or time.strftime("%Y%m%d-%H%M%S")
     video_id = parse_video_id(args.roomId)

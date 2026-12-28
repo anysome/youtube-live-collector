@@ -45,6 +45,7 @@ python3 collector.py --roomId dQw4w9WgXcQ --home http://127.0.0.1:7390 --session
 | `--batch` / `--flush-ms` | 批量上报条数与间隔（默认 20 条 / 200ms） |
 | `--stale-after-ms` | 多久没事件判卡死并重连（默认 120s） |
 | `--max-restarts` | 连续重连上限（默认 20） |
+| `--proxy` | 代理地址（对应 manifest 的 `config.proxy`）；非空时给采集器进程设置 `HTTP_PROXY` 与 `HTTPS_PROXY`，为空则不改宿主环境变量 |
 
 **运行期要求 Python ≥ 3.10（推荐 3.12）**：离线依赖 `anyio 4.16` 用了 3.10 的 `match` 语法；
 若用 Python 3.9 等低版本启动 `vendor/pytchat`，会报 `SyntaxError: invalid syntax (_lazyimport.py, line 131)`。

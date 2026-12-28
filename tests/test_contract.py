@@ -35,8 +35,11 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(m["cmd"], [
             "{python}", "-u", "{collector}/collector.py",
             "--roomId={config.roomId}", "--home={homeUrl}", "--session={session}",
+            "--proxy={config.proxy}",
         ])
-        self.assertEqual([c["key"] for c in m["config"]], ["roomId"])
+        self.assertEqual([c["key"] for c in m["config"]], ["roomId", "proxy"])
+        proxy_cfg = [c for c in m["config"] if c["key"] == "proxy"][0]
+        self.assertEqual(proxy_cfg["type"], "string")
 
     def test_no_core_imports_and_default_home(self):
         for forbidden in ("import portcfg", "sys.path.insert(_BACKEND)", "cordis.patch.yml",
@@ -159,6 +162,26 @@ class ContractTest(unittest.TestCase):
                 self.assertIsNone(os.environ.get("HTTPS_PROXY"))
             self.assertEqual(os.environ.get("HTTP_PROXY"), bad)
             self.assertEqual(os.environ.get("HTTPS_PROXY"), bad)
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_proxy_config_sets_http_and_https_proxy(self):
+        saved = {k: os.environ.get(k) for k in ("HTTP_PROXY", "HTTPS_PROXY")}
+        try:
+            os.environ.pop("HTTP_PROXY", None)
+            os.environ.pop("HTTPS_PROXY", None)
+            M.apply_proxy("http://127.0.0.1:7890")
+            self.assertEqual(os.environ["HTTP_PROXY"], "http://127.0.0.1:7890")
+            self.assertEqual(os.environ["HTTPS_PROXY"], "http://127.0.0.1:7890")
+            os.environ.pop("HTTP_PROXY", None)
+            os.environ.pop("HTTPS_PROXY", None)
+            M.apply_proxy("")
+            self.assertNotIn("HTTP_PROXY", os.environ)
+            self.assertNotIn("HTTPS_PROXY", os.environ)
         finally:
             for k, v in saved.items():
                 if v is None:
