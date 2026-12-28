@@ -14,6 +14,12 @@
       "type": "string",
       "label": "房间号",
       "tips": "YouTube 视频 ID（11 位）或任意直播链接，链接会被解析成 ID"
+    },
+    {
+      "key": "proxy",
+      "type": "string",
+      "label": "代理地址",
+      "tips": "可选；配置后采集器进程设置 HTTP_PROXY / HTTPS_PROXY 指向该地址，例如 http://127.0.0.1:7890"
     }
   ],
   "cmd": [
@@ -22,6 +28,7 @@
     "{collector}/collector.py",
     "--roomId={config.roomId}",
     "--home={homeUrl}",
-    "--session={session}"
+    "--session={session}",
+    "--proxy={config.proxy}"
   ]
 }
