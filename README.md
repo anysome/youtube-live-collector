@@ -3,8 +3,8 @@
 YouTube 直播采集器独立组件，组件 id 为 `youtube-live-collector`。
 从家仓 `asfun/dsh-fun-live` 的 `backend/collectors/youtube/` 拆出（Ref asfun/dsh-fun-live#119、asfun/youtube-live-collector#1）。
 
-- 只做三件事：用 `pytchat` 拉四类直播事件（普通弹幕 / Super Chat / Super Sticker / 新会员）、
-  把平台字段翻译成规范事件、批量 `POST /funlive/home/events` 到家。
+- 只做三件事：用 [`chat-downloader-fork`](https://github.com/75ohmantenna/chat-downloader-fork) 拉四类直播事件
+  （普通弹幕 / Super Chat / Super Sticker / 新会员）、把平台字段翻译成规范事件、批量 `POST /funlive/home/events` 到家。
 - 不聚合、不推理、不碰音频、不知道舞台存在；不 import 家或舞台的任何模块，不读 `cordis.patch.yml` / `portcfg`。
 - 唯一握手点 `--home=<homeUrl>`（默认 `http://127.0.0.1:7390`，运行时由家注入 `{homeUrl}`）。
 
@@ -15,7 +15,7 @@ YouTube 直播采集器独立组件，组件 id 为 `youtube-live-collector`。
 混用会导致整批事件反复重试并刷日志，请先升级家仓再接入本组件。
 
 从本仓 [Release 附件](https://cnb.cool/asfun/youtube-live-collector/-/releases/download/v0.3.0/youtube-live-collector.tar.gz)
-下载可运行包 `youtube-live-collector.tar.gz`（已含 `pytchat` 及全部传递依赖，位于 `vendor/`），
+下载可运行包 `youtube-live-collector.tar.gz`（已含 `chat-downloader-fork` 及全部传递依赖，位于 `vendor/`），
 **解压到家仓 `backend/collectors/youtube-live-collector/`**：
 
 ```sh
@@ -43,29 +43,16 @@ python3 collector.py --roomId dQw4w9WgXcQ --home http://127.0.0.1:7390 --session
 | `--home` | 家的地址（控制端口 7390 常开那个，默认字面量 `http://127.0.0.1:7390`） |
 | `--session` | 场次 id，由控制面从当前 live 场次显式注入；无 live 场次时该项被渲染器丢掉，落日期命名且无 `meta.json` 的采集分片目录 |
 | `--batch` / `--flush-ms` | 批量上报条数与间隔（默认 20 条 / 200ms） |
-| `--stale-after-ms` | 多久没事件判卡死并重连（默认 120s） |
+| `--stale-after-ms` | 兼容旧参数，当前不再以无消息静默判卡死/结束 |
 | `--max-restarts` | 连续重连上限（默认 20） |
-| `--proxy` | 代理地址（对应 manifest 的 `config.proxy`）；非空时给采集器进程设置 `HTTP_PROXY` 与 `HTTPS_PROXY`，为空则不改宿主环境变量 |
+| `--proxy` | 代理地址（对应 manifest 的 `config.proxy`）；**只作为 `ChatDownloader(proxy=...)` 传给 YouTube 采集出口**，本机 `home` 上报始终直连，不走代理 |
 
-**运行期要求 Python ≥ 3.10（推荐 3.12）**：离线依赖 `anyio 4.16` 用了 3.10 的 `match` 语法；
-若用 Python 3.9 等低版本启动 `vendor/pytchat`，会报 `SyntaxError: invalid syntax (_lazyimport.py, line 131)`。
-出现该报错时检查 `python3 --version`，改用 3.10+ 的解释器（如 `python3.12 collector.py ...`）即可，
-不用重装依赖。`pytchat` 随包分发；缺失时采集器不崩，打日志空跑，其它采集器链路照常跑。
-若宿主 `NO_PROXY` 含 `[::1]`、IPv6 CIDR（如 `::1/128`、`fe80::/10`），或任意 `*_proxy` 变量是畸形代理地址
-（如 `HTTP_PROXY=http://127.0.0.1::1]`），`pytchat==0.5.5` 内置的 `httpx==0.29.0` 会在构造 `httpx.Client(http2=True)`
-时把每条 `NO_PROXY` 项拼成 URLPattern，抛 `InvalidURL: Invalid port: ':1]'` 导致加载失败、采集器空跑。
-采集器只在加载 `pytchat` 期间临时剔除这类非法条目并打日志，不改宿主进程环境；
-正常代理与 `NO_PROXY` 条目仍生效。配置 `--proxy` 后清除宿主其余代理变量，
-只以指定代理作为出口，避免 `ALL_PROXY` 等残留值破坏加载或抢占请求；
-且该代理在 import `pytchat` 前就生效（默认 `httpx.Client(http2=True)` 在 import 期构造）。
-macOS 上若环境变量里没有任何 `*_proxy`，`urllib.getproxies()` 还会回落到 `scutil --proxy` 读取系统代理；
-系统代理含畸形 IPv6 端口时，手动 shell 与 procman 子进程的 `env` 完全相同也会报 `InvalidURL`。
-采集器在 import 窗口内用 `NO_PROXY=*` 阻止回落（导入后恢复）；配置 `--proxy` 时清掉 `NO_PROXY` 并独占代理出口。
-加载失败日志会列出可疑代理变量（含 macOS 系统代理）；若排除宿主环境后仍报 `InvalidURL`，
-请确认启动器（如 procman/systemd/launchd）给子进程注入的 `env` 中是否额外设置了 `*_proxy` / `NO_PROXY`。
-看到 `缺 pytchat（ModuleNotFoundError: No module named 'pytchat'）` 说明当前跑的是仓库源码或未解压发布包的目录：
-请从 [Release 附件](https://cnb.cool/asfun/youtube-live-collector/-/releases) 下载 `youtube-live-collector.tar.gz`
-并解压到家仓 `backend/collectors/`，确保 `vendor/pytchat` 与 `collector.py` 在同一目录（或家仓 `backend/vendor/`）。
+**运行期要求 Python ≥ 3.12（推荐 3.12）**：`chat-downloader-fork` v2.10.1 及传递依赖
+（`cffi 2.1.1` 的 wheel 仅提供 3.12+；源码使用 3.12 泛型语法）需 3.12+，
+`scripts/pack-release.sh` 也在 3.12 镜像中构建。低版本启动时会打可读提示并空跑，不影响其它采集器。
+`chat_downloader` 随包分发；缺失时打日志空跑。
+宿主 `*_proxy` / `NO_PROXY` 残留会在启动时清除，避免干扰 `requests.Session` 的代理判定；
+`--proxy` 仅作用于 YouTube 请求，不会让 `POST /funlive/home/events` 走代理返回 502。
 仓库源码本身不提交 `vendor/`，由 `scripts/pack-release.sh` 从 `wheels/` 离线装入发布包。
 
 ## 事件契约
@@ -74,7 +61,7 @@ macOS 上若环境变量里没有任何 `*_proxy`，`urllib.getproxies()` 还会
 完整映射、金额换算与稳定性说明见 [`docs/COLLECTOR-YOUTUBE.md`](docs/COLLECTOR-YOUTUBE.md)。
 
 - 只走 `POST /funlive/home/events` 一条写入路径，无 `/api/*` 依赖。
-- 稳定 `id`：平台 `msgId` 优先（`youtube:<msgId>`），否则按 `platform|kind|ts|uid|text` 的 sha1 前 24 位合成，重连补读值一致。
+- 稳定 `id`：平台 `message_id` 优先（`youtube:<message_id>`），否则按 `platform|kind|ts|uid|text` 的 sha1 前 24 位合成，重连补读值一致。
 - `system` 事件只写 `source.offline`（掉线 / 直播结束），**不写 `session.start` / `session.end`**（收场写权只归家）。
 
 ## 开发与发包
@@ -84,7 +71,7 @@ python3 -m unittest discover -s tests -v   # 离线契约自测，不依赖 YouT
 sh scripts/pack-release.sh                 # 从 wheels/ 离线装生产依赖到 vendor/，产出 dist/youtube-live-collector.tar.gz
 ```
 
-构建期依赖 `wheels/` 内的 `pytchat` 及传递依赖 wheel（已随仓库提交，固定 `pytchat==0.5.5`）；
+构建期依赖 `wheels/` 内的 `chat_downloader-2.10.1.tar.gz` 及传递依赖 wheel（已随仓库提交，固定 v2.10.1）；
 更新依赖时用 `python3 -m pip download -r requirements.txt -d wheels` 同步 wheel，再跑打包脚本。
 运行期零联网、零 `pip install`。
 
