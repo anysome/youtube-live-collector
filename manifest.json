@@ -19,7 +19,7 @@
       "key": "proxy",
       "type": "string",
       "label": "代理地址",
-      "tips": "可选；配置后采集器进程设置 HTTP_PROXY / HTTPS_PROXY 指向该地址，例如 http://127.0.0.1:7890"
+      "tips": "可选；仅用于 YouTube 采集出口，本机 home 直连不走代理，例如 http://127.0.0.1:7890"
     }
   ],
   "cmd": [
