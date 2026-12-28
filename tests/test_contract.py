@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """离线契约自测：manifest + 零核心依赖 + 事件契约 + 发布包离线可跑。"""
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -243,6 +244,58 @@ class ContractTest(unittest.TestCase):
                     for pattern in get_environment_proxies():
                         URLPattern(pattern)
                 self.assertEqual(os.environ["NO_PROXY"], bad)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+
+    def test_pytchat_import_uses_explicit_proxy_even_without_host_proxy(self):
+        """--proxy 要在 import 窗口内先生效，否则 pytchat 默认 httpx.Client 读不到代理。"""
+        saved = dict(os.environ)
+        try:
+            for k in list(os.environ):
+                if k.lower().endswith("_proxy") or k.lower() == "no_proxy":
+                    os.environ.pop(k, None)
+            with M._import_pytchat_env("http://127.0.0.1:2087"):
+                self.assertEqual(os.environ["HTTP_PROXY"], "http://127.0.0.1:2087")
+                self.assertEqual(os.environ["HTTPS_PROXY"], "http://127.0.0.1:2087")
+                from urllib.request import getproxies
+                self.assertEqual(getproxies()["http"], "http://127.0.0.1:2087")
+            self.assertNotIn("HTTP_PROXY", os.environ)
+            self.assertNotIn("HTTPS_PROXY", os.environ)
+
+            os.environ["ALL_PROXY"] = "http://127.0.0.1::1]"
+            with M._import_pytchat_env("http://127.0.0.1:2087"):
+                self.assertNotIn("ALL_PROXY", os.environ)
+                self.assertEqual(os.environ["HTTPS_PROXY"], "http://127.0.0.1:2087")
+            self.assertEqual(os.environ["ALL_PROXY"], "http://127.0.0.1::1]")
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+
+    def test_pytchat_import_failure_reports_suspect_proxy_vars(self):
+        """加载失败日志应点出可疑代理变量，便于区分进程环境与启动器注入环境。"""
+        saved = dict(os.environ)
+        try:
+            for k in list(os.environ):
+                if k.lower().endswith("_proxy") or k.lower() == "no_proxy":
+                    os.environ.pop(k, None)
+            os.environ["HTTP_PROXY"] = "http://127.0.0.1::1]"
+            os.environ["NO_PROXY"] = "localhost,[::1]"
+            self.assertIn("HTTP_PROXY", M._proxy_env_issue())
+            self.assertIn("NO_PROXY", M._proxy_env_issue())
+            p = M.Poster("http://127.0.0.1:7390", "s1")
+            c = M.YouTubeCollector("dQw4w9WgXcQ", p)
+            with unittest.mock.patch.object(M, "sys") as fake_sys:
+                fake_sys.version_info = (3, 12, 0)
+                fake_sys.stderr = io.StringIO()
+                with unittest.mock.patch.dict(M.os.environ, {"HTTP_PROXY": "http://127.0.0.1::1]"}):
+                    def boom():
+                        raise RuntimeError("InvalidURL: Invalid port: ':1]'")
+                    fake_import = unittest.mock.Mock(side_effect=boom)
+                    with unittest.mock.patch("builtins.__import__", fake_import):
+                        self.assertIsNone(c._import_pytchat())
+                err = fake_sys.stderr.getvalue()
+            self.assertIn("可疑代理环境变量：HTTP_PROXY, NO_PROXY", err)
         finally:
             os.environ.clear()
             os.environ.update(saved)

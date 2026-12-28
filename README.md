@@ -56,7 +56,10 @@ python3 collector.py --roomId dQw4w9WgXcQ --home http://127.0.0.1:7390 --session
 时把每条 `NO_PROXY` 项拼成 URLPattern，抛 `InvalidURL: Invalid port: ':1]'` 导致加载失败、采集器空跑。
 采集器只在加载 `pytchat` 期间临时剔除这类非法条目并打日志，不改宿主进程环境；
 正常代理与 `NO_PROXY` 条目仍生效。配置 `--proxy` 后清除宿主其余代理变量，
-只以指定代理作为出口，避免 `ALL_PROXY` 等残留值破坏加载或抢占请求。
+只以指定代理作为出口，避免 `ALL_PROXY` 等残留值破坏加载或抢占请求；
+且该代理在 import `pytchat` 前就生效（默认 `httpx.Client(http2=True)` 在 import 期构造）。
+加载失败日志会列出可疑代理变量；若排除宿主环境后仍报 `InvalidURL`，
+请确认启动器（如 procman/systemd/launchd）给子进程注入的 `env` 中是否额外设置了 `*_proxy` / `NO_PROXY`。
 看到 `缺 pytchat（ModuleNotFoundError: No module named 'pytchat'）` 说明当前跑的是仓库源码或未解压发布包的目录：
 请从 [Release 附件](https://cnb.cool/asfun/youtube-live-collector/-/releases) 下载 `youtube-live-collector.tar.gz`
 并解压到家仓 `backend/collectors/`，确保 `vendor/pytchat` 与 `collector.py` 在同一目录（或家仓 `backend/vendor/`）。

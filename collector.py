@@ -110,6 +110,35 @@ def _clean_no_proxy(value: str) -> str:
 NO_PROXY_KEYS = ("NO_PROXY", "no_proxy")
 
 
+def _proxy_env_issue() -> str:
+    """给出本次加载失败的可疑代理变量，便于定位是哪项环境值触发 InvalidURL。"""
+    snapshot = _proxy_env_snapshot()
+    bad = sorted(k for k, v in snapshot.items()
+                 if k.lower() != "no_proxy" and _bad_proxy_url(v))
+    bad_no_proxy = sorted(k for k, v in snapshot.items()
+                          if k.lower() == "no_proxy" and _clean_no_proxy(v) != v)
+    ignored = bad + bad_no_proxy
+    return ("；可疑代理环境变量：" + ", ".join(ignored)) if ignored else ""
+
+
+@contextlib.contextmanager
+def _import_pytchat_env(proxy: str):
+    """加载 pytchat 前按当前启动参数调整代理环境，并在退出时恢复宿主环境。"""
+    explicit = bool((proxy or "").strip())
+    before = dict(os.environ)
+    with _clean_proxy_env(only_bad=not explicit):
+        if explicit:
+            # pytchat==0.5.5 的 PytchatCore.__init__ 默认参数
+            # client=httpx.Client(http2=True) 在 import 阶段就构造，
+            # 早于 apply_proxy()/pytchat.create() 生效，必须在 import 窗口内设好代理。
+            os.environ["HTTP_PROXY"] = proxy.strip()
+            os.environ["HTTPS_PROXY"] = proxy.strip()
+        yield
+    if explicit:
+        os.environ.clear()
+        os.environ.update(before)
+
+
 @contextlib.contextmanager
 def _clean_proxy_env(only_bad: bool = True):
     """屏蔽畸形代理变量；only_bad=False 时连合法宿主代理一起清掉，供 --proxy 独占生效。
@@ -387,9 +416,10 @@ class YouTubeCollector:
     """pytchat 采集：断线退避重连 + 断点续传（以 id 去重为主，家兜底）。"""
 
     def __init__(self, video_id: str, poster: Poster, max_restarts: int = 20,
-                 stale_after_ms: int = 120_000) -> None:
+                 stale_after_ms: int = 120_000, proxy: str = "") -> None:
         self.video_id = video_id
         self.poster = poster
+        self.proxy = proxy
         self.max_restarts = max_restarts
         self.stale_after_ms = stale_after_ms
         self._stop = threading.Event()
@@ -445,8 +475,7 @@ class YouTubeCollector:
                   file=sys.stderr, flush=True)
             return None
         try:
-            # 已显式配置 --proxy 时只保留该代理，避免宿主其它畸形/冲突代理变数。
-            with _clean_proxy_env(only_bad="HTTP_PROXY" not in _proxy_env_snapshot()):
+            with _import_pytchat_env(self.proxy):
                 import pytchat  # type: ignore
             return pytchat
         except ImportError as e:
@@ -461,7 +490,8 @@ class YouTubeCollector:
                   "请确认用发布包配套 Python 启动，当前空跑。", file=sys.stderr, flush=True)
             return None
         except Exception as e:  # noqa: BLE001
-            print(f"[{PLATFORM}] 加载 pytchat 失败（{e.__class__.__name__}: {e}）；当前空跑。",
+            print(f"[{PLATFORM}] 加载 pytchat 失败（{e.__class__.__name__}: {e}）"
+                  f"{_proxy_env_issue()}；当前空跑。",
                   file=sys.stderr, flush=True)
             return None
 
@@ -586,7 +616,7 @@ def main() -> int:
     poster = Poster(args.home, session, batch=args.batch, flush_ms=args.flush_ms)
     poster.start()
     collector = YouTubeCollector(video_id, poster, max_restarts=args.max_restarts,
-                                 stale_after_ms=args.stale_after_ms)
+                                 stale_after_ms=args.stale_after_ms, proxy=args.proxy)
 
     def _on_term(*_a: Any) -> None:
         collector.stop()
