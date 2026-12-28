@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -56,9 +57,12 @@ for _p in reversed(_vendor_paths()):
         sys.path.insert(0, _p)
 
 
-# urllib.getproxies() 按 <scheme>_proxy 扫描环境（macOS 还会回落到系统代理配置），
-# httpx 把其中的每一种 scheme 都转成 Proxy(...)，任一畸形值都会让 import pytchat 崩在
-# InvalidURL 上（如 http://127.0.0.1::1] → Invalid port: ':1]'）。
+# httpx 0.29 的 get_environment_proxies() 把 NO_PROXY 每项当成 URLPattern：
+# 带方括号或 CIDR 的 IPv6（如 [::1]、::1/128、fe80::/10）会被拼成
+# all://*[::1] / all://[::1/128]，在构造 httpx.Client(http2=True) 时抛
+# InvalidURL: Invalid port: ':1]'，于是 import pytchat 直接失败。
+# 另外 urllib.getproxies() 会按 <scheme>_proxy 扫描环境（macOS 还回落到系统代理），
+# 任意畸形代理值也会触发同样的 InvalidURL。
 def _bad_proxy_url(value: str) -> bool:
     """粗判代理 URL 端口段是否为残缺 IPv6 括号 / 非数字端口。"""
     if "://" not in value:
@@ -75,30 +79,72 @@ def _bad_proxy_url(value: str) -> bool:
     return port != "" and not port.isdigit()
 
 
+def _bad_no_proxy(entry: str) -> bool:
+    """NO_PROXY 中 httpx 0.29 无法构造 URLPattern 的 IPv6 条目。"""
+    host = entry.strip().split("/", 1)[0]
+    if "[" in host or "]" in host:
+        return True
+    try:
+        ipaddress.IPv6Address(host)
+    except ValueError:
+        return False
+    # httpx 对 IPv6 CIDR 只 ipaddress.IPv6Address(host.split('/')[0])，带 / 时必失败
+    return "/" in entry.strip()
+
+
 def _proxy_env_snapshot() -> Dict[str, str]:
-    """所有 <scheme>_proxy 环境变量（httpx 经 urllib.getproxies 实际读取的集合）。"""
+    """所有 <scheme>_proxy / no_proxy 环境变量（httpx 经 urllib.getproxies 实际读取的集合）。"""
     return {k: v for k, v in os.environ.items()
-            if v and k.lower().endswith("_proxy")}
+            if v and (k.lower().endswith("_proxy") or k.lower() == "no_proxy")}
+
+
+def _clean_no_proxy(value: str) -> str:
+    """剔除 NO_PROXY 中会令 httpx 0.29 URLPattern 抛 InvalidURL 的 IPv6 条目。"""
+    kept = [e.strip() for e in value.split(",")
+            if e.strip() and not _bad_no_proxy(e)]
+    if not kept:
+        return ""
+    return ",".join(kept)
+
+
+NO_PROXY_KEYS = ("NO_PROXY", "no_proxy")
 
 
 @contextlib.contextmanager
 def _clean_proxy_env(only_bad: bool = True):
-    """屏蔽畸形代理变量；only_bad=False 时连合法宿主代理一起清掉，供 --proxy 独占生效。"""
-    saved = {k: v for k, v in _proxy_env_snapshot().items() if k.lower() != "no_proxy"}
+    """屏蔽畸形代理变量；only_bad=False 时连合法宿主代理一起清掉，供 --proxy 独占生效。
+
+    NO_PROXY 的 IPv6 条目单独清洗，仅在确实剔除了条目时打日志。
+    """
+    proxy_snapshot = _proxy_env_snapshot()
+    saved = {k: v for k, v in proxy_snapshot.items() if k.lower() != "no_proxy"}
     bad = [k for k, v in saved.items() if _bad_proxy_url(v)]
     drop = bad if only_bad else list(saved)
-    if not drop:
+    saved_no_proxy = {k: proxy_snapshot[k] for k in NO_PROXY_KEYS if k in proxy_snapshot}
+    cleaned_no_proxy = {k: _clean_no_proxy(v) for k, v in saved_no_proxy.items()}
+    bad_no_proxy = [k for k, v in cleaned_no_proxy.items() if v != saved_no_proxy[k]]
+    changed = bool(drop or bad_no_proxy)
+    if not changed:
         yield
         return
     for k in drop:
         os.environ.pop(k, None)
+    for k, v in cleaned_no_proxy.items():
+        if v != saved_no_proxy[k]:
+            if v:
+                os.environ[k] = v
+            else:
+                os.environ.pop(k, None)
     try:
         yield
     finally:
         for k, v in saved.items():
             os.environ[k] = v
-    if bad:
-        print(f"[{PLATFORM}] 忽略异常代理环境变量（{', '.join(sorted(bad))}）",
+        for k, v in saved_no_proxy.items():
+            os.environ[k] = v
+    ignored = sorted(bad + bad_no_proxy)
+    if ignored:
+        print(f"[{PLATFORM}] 忽略异常代理环境变量（{', '.join(ignored)}）",
               file=sys.stderr, flush=True)
 
 

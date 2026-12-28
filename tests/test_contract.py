@@ -215,6 +215,38 @@ class ContractTest(unittest.TestCase):
             os.environ.clear()
             os.environ.update(saved)
 
+    def test_no_proxy_ipv6_entries_do_not_break_pytchat_import(self):
+        """httpx 0.29 下 NO_PROXY 的 [::1] / IPv6 CIDR 会让 pytchat import 报 InvalidURL。"""
+        from httpx._utils import get_environment_proxies, URLPattern
+
+        for bad in ("[::1]", "::1/128", "fe80::/10", "[::ffff:127.0.0.1]"):
+            self.assertTrue(M._bad_no_proxy(bad), bad)
+        for good in ("::1", "127.0.0.1", "192.168.0.0/16", "localhost"):
+            self.assertFalse(M._bad_no_proxy(good), good)
+        saved = dict(os.environ)
+        try:
+            for k in list(os.environ):
+                if k.lower().endswith("_proxy") or k.lower() == "no_proxy":
+                    os.environ.pop(k, None)
+            os.environ["HTTP_PROXY"] = "http://127.0.0.1:2087"
+            os.environ["HTTPS_PROXY"] = "http://127.0.0.1:2087"
+            for bad, good in (
+                ("[::1]", ""),
+                ("::1/128", ""),
+                ("fe80::/10", ""),
+                ("localhost,[::1],127.0.0.1", "localhost,127.0.0.1"),
+                ("::1,192.168.0.0/16", "::1,192.168.0.0/16"),
+            ):
+                os.environ["NO_PROXY"] = bad
+                with M._clean_proxy_env():
+                    self.assertEqual(os.environ.get("NO_PROXY", ""), good, bad)
+                    for pattern in get_environment_proxies():
+                        URLPattern(pattern)
+                self.assertEqual(os.environ["NO_PROXY"], bad)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+
     def test_no_legacy_home_events_path(self):
         self.assertNotIn('"/home/events"', SRC)
         self.assertNotIn("'/home/events'", SRC)
