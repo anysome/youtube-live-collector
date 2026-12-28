@@ -219,24 +219,23 @@ class ContractTest(unittest.TestCase):
 
     def _httpx_utils(self):
         """从离线 wheels 加载 httpx 0.29 的内部代理工具（CI 基础镜像无 httpx）。"""
-        wheel = os.path.join(ROOT, "wheels", "httpx-0.29.0-py3-none-any.whl")
-        with zipfile.ZipFile(wheel) as z:
-            names = [n for n in z.namelist()
-                     if n.startswith("httpx/") and (n.endswith("/__init__.py") or n.endswith(".py"))]
-            pkg_dir = os.path.join(self._httpx_dir, "httpx")
-            os.makedirs(pkg_dir, exist_ok=True)
-            for n in names:
-                target = os.path.join(self._httpx_dir, n)
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                with z.open(n) as src, open(target, "wb") as dst:
-                    dst.write(src.read())
+        for name in ("httpx-0.29.0-py3-none-any.whl", "idna-3.22-py3-none-any.whl"):
+            with zipfile.ZipFile(os.path.join(ROOT, "wheels", name)) as z:
+                for n in z.namelist():
+                    if n.endswith("/") or "__pycache__" in n:
+                        continue
+                    target = os.path.join(self._httpx_dir, n)
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    with z.open(n) as src, open(target, "wb") as dst:
+                        dst.write(src.read())
         sys.path.insert(0, self._httpx_dir)
         try:
             from httpx._utils import get_environment_proxies, URLPattern
         finally:
             sys.path.remove(self._httpx_dir)
-            sys.modules.pop("httpx", None)
-            sys.modules.pop("httpx._utils", None)
+            for k in list(sys.modules):
+                if k == "httpx" or k.startswith("httpx.") or k == "idna" or k.startswith("idna."):
+                    sys.modules.pop(k, None)
         return get_environment_proxies, URLPattern
 
     def setUp(self):
