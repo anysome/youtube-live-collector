@@ -45,11 +45,15 @@ python3 collector.py --roomId dQw4w9WgXcQ --home http://127.0.0.1:7390 --session
 | `--batch` / `--flush-ms` | 批量上报条数与间隔（默认 20 条 / 200ms） |
 | `--stale-after-ms` | 多久没事件判卡死并重连（默认 120s） |
 | `--max-restarts` | 连续重连上限（默认 20） |
+| `--proxy` | 代理地址（对应 manifest 的 `config.proxy`）；非空时给采集器进程设置 `HTTP_PROXY` 与 `HTTPS_PROXY`，为空则不改宿主环境变量 |
 
 **运行期要求 Python ≥ 3.10（推荐 3.12）**：离线依赖 `anyio 4.16` 用了 3.10 的 `match` 语法；
 若用 Python 3.9 等低版本启动 `vendor/pytchat`，会报 `SyntaxError: invalid syntax (_lazyimport.py, line 131)`。
 出现该报错时检查 `python3 --version`，改用 3.10+ 的解释器（如 `python3.12 collector.py ...`）即可，
 不用重装依赖。`pytchat` 随包分发；缺失时采集器不崩，打日志空跑，其它采集器链路照常跑。
+若宿主环境存在畸形代理变量（如 `HTTP_PROXY=http://127.0.0.1::1]`，`pytchat` 的 `httpx` 会在 import 期报
+`InvalidURL: Invalid port: ':1]'`），采集器只在加载 `pytchat` 期间临时忽略这类非法代理值并打日志，
+不改宿主进程环境；正常代理变量仍生效。
 看到 `缺 pytchat（ModuleNotFoundError: No module named 'pytchat'）` 说明当前跑的是仓库源码或未解压发布包的目录：
 请从 [Release 附件](https://cnb.cool/asfun/youtube-live-collector/-/releases) 下载 `youtube-live-collector.tar.gz`
 并解压到家仓 `backend/collectors/`，确保 `vendor/pytchat` 与 `collector.py` 在同一目录（或家仓 `backend/vendor/`）。
