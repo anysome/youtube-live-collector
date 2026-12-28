@@ -170,10 +170,11 @@ class ContractTest(unittest.TestCase):
                     os.environ[k] = v
 
     def test_proxy_config_sets_http_and_https_proxy(self):
-        saved = {k: os.environ.get(k) for k in ("HTTP_PROXY", "HTTPS_PROXY")}
+        saved = dict(os.environ)
         try:
-            os.environ.pop("HTTP_PROXY", None)
-            os.environ.pop("HTTPS_PROXY", None)
+            for k in list(os.environ):
+                if k.lower().endswith("_proxy"):
+                    os.environ.pop(k, None)
             M.apply_proxy("http://127.0.0.1:7890")
             self.assertEqual(os.environ["HTTP_PROXY"], "http://127.0.0.1:7890")
             self.assertEqual(os.environ["HTTPS_PROXY"], "http://127.0.0.1:7890")
@@ -183,11 +184,36 @@ class ContractTest(unittest.TestCase):
             self.assertNotIn("HTTP_PROXY", os.environ)
             self.assertNotIn("HTTPS_PROXY", os.environ)
         finally:
-            for k, v in saved.items():
-                if v is None:
+            os.environ.clear()
+            os.environ.update(saved)
+
+    def test_any_malformed_scheme_proxy_and_explicit_proxy_precedence(self):
+        """任意 <scheme>_proxy 畸形值都不能破坏 pytchat import；显式 --proxy 独占出口。"""
+        bad = "http://127.0.0.1::1]"
+        saved = dict(os.environ)
+        try:
+            for k in list(os.environ):
+                if k.lower().endswith("_proxy"):
                     os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
+            os.environ["ALL_PROXY"] = bad
+            os.environ["CUSTOM_PROXY"] = bad
+            with M._clean_proxy_env():
+                self.assertNotIn("ALL_PROXY", os.environ)
+                self.assertNotIn("CUSTOM_PROXY", os.environ)
+            self.assertEqual(os.environ["ALL_PROXY"], bad)
+
+            M.apply_proxy("http://127.0.0.1:2087")
+            self.assertEqual(os.environ["HTTP_PROXY"], "http://127.0.0.1:2087")
+            self.assertEqual(os.environ["HTTPS_PROXY"], "http://127.0.0.1:2087")
+            self.assertNotIn("ALL_PROXY", os.environ)
+            self.assertNotIn("CUSTOM_PROXY", os.environ)
+            with M._clean_proxy_env(only_bad="HTTP_PROXY" not in M._proxy_env_snapshot()):
+                self.assertNotIn("HTTP_PROXY", os.environ)
+                self.assertNotIn("HTTPS_PROXY", os.environ)
+            self.assertEqual(os.environ["HTTP_PROXY"], "http://127.0.0.1:2087")
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
 
     def test_no_legacy_home_events_path(self):
         self.assertNotIn('"/home/events"', SRC)

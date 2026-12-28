@@ -51,9 +51,11 @@ python3 collector.py --roomId dQw4w9WgXcQ --home http://127.0.0.1:7390 --session
 若用 Python 3.9 等低版本启动 `vendor/pytchat`，会报 `SyntaxError: invalid syntax (_lazyimport.py, line 131)`。
 出现该报错时检查 `python3 --version`，改用 3.10+ 的解释器（如 `python3.12 collector.py ...`）即可，
 不用重装依赖。`pytchat` 随包分发；缺失时采集器不崩，打日志空跑，其它采集器链路照常跑。
-若宿主环境存在畸形代理变量（如 `HTTP_PROXY=http://127.0.0.1::1]`，`pytchat` 的 `httpx` 会在 import 期报
+若宿主环境存在畸形代理变量（如 `HTTP_PROXY=http://127.0.0.1::1]`、`ALL_PROXY=http://127.0.0.1::1]`，
+`urllib.getproxies()` 会把任意 `<scheme>_proxy` 交给 `httpx`，在 `pytchat` import 期报
 `InvalidURL: Invalid port: ':1]'`），采集器只在加载 `pytchat` 期间临时忽略这类非法代理值并打日志，
-不改宿主进程环境；正常代理变量仍生效。
+不改宿主进程环境；未配置 `--proxy` 时正常代理变量仍生效。配置 `--proxy` 后清除宿主其余代理变量，
+只以指定代理作为出口，避免 `ALL_PROXY` 等残留值破坏加载或抢占请求。
 看到 `缺 pytchat（ModuleNotFoundError: No module named 'pytchat'）` 说明当前跑的是仓库源码或未解压发布包的目录：
 请从 [Release 附件](https://cnb.cool/asfun/youtube-live-collector/-/releases) 下载 `youtube-live-collector.tar.gz`
 并解压到家仓 `backend/collectors/`，确保 `vendor/pytchat` 与 `collector.py` 在同一目录（或家仓 `backend/vendor/`）。

@@ -56,16 +56,11 @@ for _p in reversed(_vendor_paths()):
         sys.path.insert(0, _p)
 
 
-_PROXY_ENV_KEYS = (
-    "http_proxy", "https_proxy", "all_proxy",
-    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
-    "no_proxy", "NO_PROXY",
-)
-
-# httpx 的 URL 解析器不接受带尾括号 / 残缺 IPv6 字面量的代理地址
-# （如 http://127.0.0.1::1] → InvalidURL: Invalid port: ':1]'）。
+# urllib.getproxies() 按 <scheme>_proxy 扫描环境（macOS 还会回落到系统代理配置），
+# httpx 把其中的每一种 scheme 都转成 Proxy(...)，任一畸形值都会让 import pytchat 崩在
+# InvalidURL 上（如 http://127.0.0.1::1] → Invalid port: ':1]'）。
 def _bad_proxy_url(value: str) -> bool:
-    """粗判代理 URL 端口段是否含残缺 IPv6 括号等非数字字符。"""
+    """粗判代理 URL 端口段是否为残缺 IPv6 括号 / 非数字端口。"""
     if "://" not in value:
         return False
     authority = value.split("://", 1)[1].split("/", 1)[0].rsplit("@", 1)[-1]
@@ -80,16 +75,22 @@ def _bad_proxy_url(value: str) -> bool:
     return port != "" and not port.isdigit()
 
 
+def _proxy_env_snapshot() -> Dict[str, str]:
+    """所有 <scheme>_proxy 环境变量（httpx 经 urllib.getproxies 实际读取的集合）。"""
+    return {k: v for k, v in os.environ.items()
+            if v and k.lower().endswith("_proxy")}
+
+
 @contextlib.contextmanager
-def _clean_proxy_env():
-    """只在 import pytchat 期间屏蔽异常代理环境变量，不污染宿主进程环境。"""
-    saved = {k: os.environ[k] for k in _PROXY_ENV_KEYS if k in os.environ}
-    bad = [k for k, v in saved.items()
-           if k.lower() != "no_proxy" and _bad_proxy_url(v)]
-    if not bad:
+def _clean_proxy_env(only_bad: bool = True):
+    """屏蔽畸形代理变量；only_bad=False 时连合法宿主代理一起清掉，供 --proxy 独占生效。"""
+    saved = {k: v for k, v in _proxy_env_snapshot().items() if k.lower() != "no_proxy"}
+    bad = [k for k, v in saved.items() if _bad_proxy_url(v)]
+    drop = bad if only_bad else list(saved)
+    if not drop:
         yield
         return
-    for k in bad:
+    for k in drop:
         os.environ.pop(k, None)
     try:
         yield
@@ -398,7 +399,8 @@ class YouTubeCollector:
                   file=sys.stderr, flush=True)
             return None
         try:
-            with _clean_proxy_env():
+            # 已显式配置 --proxy 时只保留该代理，避免宿主其它畸形/冲突代理变数。
+            with _clean_proxy_env(only_bad="HTTP_PROXY" not in _proxy_env_snapshot()):
                 import pytchat  # type: ignore
             return pytchat
         except ImportError as e:
@@ -500,10 +502,17 @@ class YouTubeCollector:
 
 
 def apply_proxy(proxy: str) -> None:
-    """manifest 的 proxy 有值时，给当前进程设 HTTP_PROXY / HTTPS_PROXY。"""
+    """manifest 的 proxy 有值时清除宿主代理并设置 HTTP_PROXY / HTTPS_PROXY。
+
+    宿主可能还有 ALL_PROXY / 其它 <scheme>_proxy 或 macOS 系统代理残留；
+    httpx 会用 getproxies() 把它们全部载入代理映射，畸形值会让 import pytchat 报 InvalidURL，
+    合法值也可能抢占目标请求。显式配置 --proxy 时以它独占代理出口。
+    """
     value = (proxy or "").strip()
     if not value:
         return
+    for k in _proxy_env_snapshot():
+        os.environ.pop(k, None)
     os.environ["HTTP_PROXY"] = value
     os.environ["HTTPS_PROXY"] = value
 
