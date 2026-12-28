@@ -300,6 +300,35 @@ class ContractTest(unittest.TestCase):
             os.environ.clear()
             os.environ.update(saved)
 
+    def test_macos_system_proxy_fallback_is_guarded(self):
+        """macOS 无 env 代理时回落到畸形系统代理，也不该让 pytchat import 报 InvalidURL。"""
+        from httpx._utils import get_environment_proxies, URLPattern
+        saved = dict(os.environ)
+        try:
+            for k in list(os.environ):
+                if k.lower().endswith("_proxy") or k.lower() == "no_proxy":
+                    os.environ.pop(k, None)
+            scutil_out = "HTTPEnable : 1\nHTTPProxy : 127.0.0.1::1]\nHTTPPort : 8080\n"
+            with unittest.mock.patch.object(M.sys, "platform", "darwin"), \
+                 unittest.mock.patch.object(M.subprocess, "run",
+                                            return_value=unittest.mock.Mock(returncode=0, stdout=scutil_out)):
+                self.assertTrue(M._system_proxy_bad())
+                with M._import_pytchat_env(""):
+                    self.assertEqual(os.environ["NO_PROXY"], "*")
+                    self.assertEqual(get_environment_proxies(), {})
+                    for pattern in get_environment_proxies():
+                        URLPattern(pattern)
+                self.assertNotIn("NO_PROXY", os.environ)
+                M.apply_proxy("")
+                self.assertEqual(os.environ["NO_PROXY"], "*")
+                self.assertIn("scutil --proxy", M._proxy_env_issue())
+                M.apply_proxy("http://127.0.0.1:2087")
+                self.assertEqual(os.environ["HTTP_PROXY"], "http://127.0.0.1:2087")
+                self.assertNotIn("NO_PROXY", os.environ)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+
     def test_no_legacy_home_events_path(self):
         self.assertNotIn('"/home/events"', SRC)
         self.assertNotIn("'/home/events'", SRC)

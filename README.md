@@ -58,7 +58,10 @@ python3 collector.py --roomId dQw4w9WgXcQ --home http://127.0.0.1:7390 --session
 正常代理与 `NO_PROXY` 条目仍生效。配置 `--proxy` 后清除宿主其余代理变量，
 只以指定代理作为出口，避免 `ALL_PROXY` 等残留值破坏加载或抢占请求；
 且该代理在 import `pytchat` 前就生效（默认 `httpx.Client(http2=True)` 在 import 期构造）。
-加载失败日志会列出可疑代理变量；若排除宿主环境后仍报 `InvalidURL`，
+macOS 上若环境变量里没有任何 `*_proxy`，`urllib.getproxies()` 还会回落到 `scutil --proxy` 读取系统代理；
+系统代理含畸形 IPv6 端口时，手动 shell 与 procman 子进程的 `env` 完全相同也会报 `InvalidURL`。
+采集器在 import 窗口内用 `NO_PROXY=*` 阻止回落（导入后恢复）；配置 `--proxy` 时清掉 `NO_PROXY` 并独占代理出口。
+加载失败日志会列出可疑代理变量（含 macOS 系统代理）；若排除宿主环境后仍报 `InvalidURL`，
 请确认启动器（如 procman/systemd/launchd）给子进程注入的 `env` 中是否额外设置了 `*_proxy` / `NO_PROXY`。
 看到 `缺 pytchat（ModuleNotFoundError: No module named 'pytchat'）` 说明当前跑的是仓库源码或未解压发布包的目录：
 请从 [Release 附件](https://cnb.cool/asfun/youtube-live-collector/-/releases) 下载 `youtube-live-collector.tar.gz`
