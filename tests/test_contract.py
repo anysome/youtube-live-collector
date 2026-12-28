@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 import unittest.mock
 import urllib.error
 import urllib.request
@@ -216,9 +217,38 @@ class ContractTest(unittest.TestCase):
             os.environ.clear()
             os.environ.update(saved)
 
+    def _httpx_utils(self):
+        """从离线 wheels 加载 httpx 0.29 的内部代理工具（CI 基础镜像无 httpx）。"""
+        wheel = os.path.join(ROOT, "wheels", "httpx-0.29.0-py3-none-any.whl")
+        with zipfile.ZipFile(wheel) as z:
+            names = [n for n in z.namelist()
+                     if n.startswith("httpx/") and (n.endswith("/__init__.py") or n.endswith(".py"))]
+            pkg_dir = os.path.join(self._httpx_dir, "httpx")
+            os.makedirs(pkg_dir, exist_ok=True)
+            for n in names:
+                target = os.path.join(self._httpx_dir, n)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with z.open(n) as src, open(target, "wb") as dst:
+                    dst.write(src.read())
+        sys.path.insert(0, self._httpx_dir)
+        try:
+            from httpx._utils import get_environment_proxies, URLPattern
+        finally:
+            sys.path.remove(self._httpx_dir)
+            sys.modules.pop("httpx", None)
+            sys.modules.pop("httpx._utils", None)
+        return get_environment_proxies, URLPattern
+
+    def setUp(self):
+        self._httpx_dir = tempfile.mkdtemp(prefix="ytc-httpx-")
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self._httpx_dir, ignore_errors=True)
+
     def test_no_proxy_ipv6_entries_do_not_break_pytchat_import(self):
         """httpx 0.29 下 NO_PROXY 的 [::1] / IPv6 CIDR 会让 pytchat import 报 InvalidURL。"""
-        from httpx._utils import get_environment_proxies, URLPattern
+        get_environment_proxies, URLPattern = self._httpx_utils()
 
         for bad in ("[::1]", "::1/128", "fe80::/10", "[::ffff:127.0.0.1]"):
             self.assertTrue(M._bad_no_proxy(bad), bad)
@@ -302,7 +332,7 @@ class ContractTest(unittest.TestCase):
 
     def test_macos_system_proxy_fallback_is_guarded(self):
         """macOS 无 env 代理时回落到畸形系统代理，也不该让 pytchat import 报 InvalidURL。"""
-        from httpx._utils import get_environment_proxies, URLPattern
+        get_environment_proxies, URLPattern = self._httpx_utils()
         saved = dict(os.environ)
         try:
             for k in list(os.environ):
