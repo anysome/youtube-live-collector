@@ -22,6 +22,7 @@ YouTube 直播采集器（独立进程，不 import 家 / 舞台的代码）
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -53,6 +54,51 @@ def _vendor_paths() -> List[str]:
 for _p in reversed(_vendor_paths()):
     if _p not in sys.path:
         sys.path.insert(0, _p)
+
+
+_PROXY_ENV_KEYS = (
+    "http_proxy", "https_proxy", "all_proxy",
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+    "no_proxy", "NO_PROXY",
+)
+
+# httpx 的 URL 解析器不接受带尾括号 / 残缺 IPv6 字面量的代理地址
+# （如 http://127.0.0.1::1] → InvalidURL: Invalid port: ':1]'）。
+def _bad_proxy_url(value: str) -> bool:
+    """粗判代理 URL 端口段是否含残缺 IPv6 括号等非数字字符。"""
+    if "://" not in value:
+        return False
+    authority = value.split("://", 1)[1].split("/", 1)[0].rsplit("@", 1)[-1]
+    if "[" in authority or "]" in authority:
+        host, sep, port = authority.partition("]")
+        if not sep or not host.startswith("["):
+            return True
+        return not (port == "" or port.startswith(":") and port[1:].isdigit())
+    host, sep, port = authority.rpartition(":")
+    if not sep:
+        return False
+    return port != "" and not port.isdigit()
+
+
+@contextlib.contextmanager
+def _clean_proxy_env():
+    """只在 import pytchat 期间屏蔽异常代理环境变量，不污染宿主进程环境。"""
+    saved = {k: os.environ[k] for k in _PROXY_ENV_KEYS if k in os.environ}
+    bad = [k for k, v in saved.items()
+           if k.lower() != "no_proxy" and _bad_proxy_url(v)]
+    if not bad:
+        yield
+        return
+    for k in bad:
+        os.environ.pop(k, None)
+    try:
+        yield
+    finally:
+        for k, v in saved.items():
+            os.environ[k] = v
+    if bad:
+        print(f"[{PLATFORM}] 忽略异常代理环境变量（{', '.join(sorted(bad))}）",
+              file=sys.stderr, flush=True)
 
 
 def _runtime_error() -> str:
@@ -352,7 +398,8 @@ class YouTubeCollector:
                   file=sys.stderr, flush=True)
             return None
         try:
-            import pytchat  # type: ignore
+            with _clean_proxy_env():
+                import pytchat  # type: ignore
             return pytchat
         except ImportError as e:
             if e.name != "pytchat":

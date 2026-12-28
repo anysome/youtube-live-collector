@@ -144,6 +144,28 @@ class ContractTest(unittest.TestCase):
         with unittest.mock.patch.object(M.sys, "version_info", (3, 9, 18)):
             self.assertIsNone(c._import_pytchat())
 
+    def test_malformed_proxy_env_does_not_break_pytchat_import(self):
+        """异常代理环境变量（如 ':1]'）不能让 pytchat 加载失败，也不能污染宿主环境。"""
+        bad = "http://127.0.0.1::1]"
+        self.assertTrue(M._bad_proxy_url(bad))
+        for good in ("http://127.0.0.1:7890", "http://[::1]:7890", "http://proxy.local"):
+            self.assertFalse(M._bad_proxy_url(good), good)
+        saved = {k: os.environ.get(k) for k in ("HTTP_PROXY", "HTTPS_PROXY")}
+        os.environ["HTTP_PROXY"] = bad
+        os.environ["HTTPS_PROXY"] = bad
+        try:
+            with M._clean_proxy_env():
+                self.assertIsNone(os.environ.get("HTTP_PROXY"))
+                self.assertIsNone(os.environ.get("HTTPS_PROXY"))
+            self.assertEqual(os.environ.get("HTTP_PROXY"), bad)
+            self.assertEqual(os.environ.get("HTTPS_PROXY"), bad)
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
     def test_no_legacy_home_events_path(self):
         self.assertNotIn('"/home/events"', SRC)
         self.assertNotIn("'/home/events'", SRC)
